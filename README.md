@@ -1,170 +1,199 @@
-# Real-time Financial Lakehouse Data Platform
+# Real-Time Financial Streaming Lakehouse Platform
 
 [![CI Pipeline](https://img.shields.io/badge/CI-pytest%20passing-brightgreen)](https://github.com)
 [![Architecture](https://img.shields.io/badge/Architecture-Medallion%20Lakehouse-blue)](https://iceberg.apache.org/)
 [![Storage](https://img.shields.io/badge/Storage-MinIO%20S3-orange)](https://min.io/)
-[![Engine](https://img.shields.io/badge/Engine-Spark%203.5%20%7C%20Trino%20480-red)](https://trino.io/)
+[![Streaming](https://img.shields.io/badge/Streaming-PySpark%203.5-critical)](https://spark.apache.org/)
+[![Engine](https://img.shields.io/badge/Query%20Engine-Trino%20480-red)](https://trino.io/)
+[![Orchestration](https://img.shields.io/badge/Orchestration-Airflow%202.10-teal)](https://airflow.apache.org/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
 
-A production-grade, real-time financial streaming data platform built on **Apache Iceberg**, **MinIO (S3 Object Storage)**, **Apache Kafka**, **PySpark Structured Streaming**, **Trino**, and **Apache Airflow**.
+An enterprise-grade, real-time financial streaming lakehouse platform built with **Apache Iceberg**, **MinIO (S3 Object Storage)**, **Apache Kafka**, **PySpark Structured Streaming**, **Trino**, and **Apache Airflow**.
 
-The platform ingests live market trades via **Finnhub WebSocket**, protects ingestion integrity via **Dead Letter Queues (DLQ)**, processes micro-batches with PySpark, calculates **OHLCV Candlesticks** and **VWAP (Volume-Weighted Average Price)**, enforces **Medallion Lakehouse Tiers**, and orchestrates lakehouse maintenance and dimension data synchronization via **Airflow**.
-
----
-
-## 🏛️ Platform Architecture
-
-```
-[ Finnhub WebSocket ] (Real-time Trades)
-         │
-         ▼
-[ Finnhub Ingestion Service ] ──────(Validation / Parse Failures)─────► [ Kafka DLQ: stock_trades_dlq ]
-         │ (Idempotent Producer)
-         ▼
-[ Kafka Topic: stock_trades ]
-         │
-         ▼
-[ PySpark Structured Streaming ] (Watermarking, Deduplication, Windowing)
-   ├── Tier 1: Silver Cleaned Trades  ──► iceberg.stock.raw_stream_data
-   ├── Tier 2: Gold OHLCV & VWAP Bars ──► iceberg.stock.aggregated_data
-   └── Tier 3: Gold Market Anomalies  ──► iceberg.stock.market_anomalies
-         │
-         ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│             Apache Iceberg Catalog (Hive Metastore backed)             │
-│                 Storage Layer: MinIO S3 (s3a://warehouse)              │
-│                                                                        │
-│   • stock.raw_stream_data    (Silver: Partitioned by Day, Symbol)      │
-│   • stock.aggregated_data    (Gold: 1m OHLCV & VWAP Candlesticks)      │
-│   • stock.market_anomalies   (Gold: Block trades & Price shocks)       │
-│   • stock.dim_company        (Dimension: Company profile & Sector)     │
-└────────────────────────────────────────────────────────────────────────┘
-         ▲                                                ▲
-         │ (Ad-hoc Analytics & Queries)                   │ (Lakehouse Maintenance)
-   [ Trino SQL Engine ]                             [ Apache Airflow ]
-         │                                          • iceberg_lakehouse_maintenance
-         ▼                                          • finnhub_dimension_sync
-   [ Apache Superset ]                              • data_quality_reconciliation
- (Interactive Dashboards)                           • pipeline_health_monitor
-```
+The system ingests live market trade ticks via **Finnhub WebSocket**, isolates malformed data through **Dead Letter Queues (DLQ)**, calculates real-time **OHLCV Candlesticks** and **VWAP (Volume-Weighted Average Price)** over event-time tumbling windows, writes ACID tables using the **Medallion Architecture**, and orchestrates autonomous lakehouse compaction and dimension synchronization.
 
 ---
 
-## 📂 Project Structure (Clean Architecture)
+## 🏛️ System Architecture
+
+<p align="center">
+  <img src="images/architecture.png" alt="Platform Architecture Diagram" width="850">
+</p>
+
+```text
+  [ Finnhub WebSocket ] (Real-time Market Ticks)
+           │
+           ▼
+  [ Ingestion Producer ] ────(Malformed / Invariant Violations)────► [ Kafka DLQ: stock_trades_dlq ]
+           │ (Idempotent, acks=all)
+           ▼
+  [ Kafka Topic: stock_trades ]
+           │
+           ▼
+  [ PySpark Structured Streaming ] (Event-time Watermarking & 1-min Windows)
+     ├── Tier 1: Silver Cleaned Trades   ──► iceberg.stock.raw_stream_data
+     ├── Tier 2: Gold OHLCV & VWAP Bars  ──► iceberg.stock.aggregated_data
+     └── Tier 3: Gold Market Anomalies   ──► iceberg.stock.market_anomalies
+           │
+           ▼
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │              Apache Iceberg v2 (Hive Metastore Catalog)                │
+  │                  Storage Layer: MinIO S3 Object Store                  │
+  │                                                                        │
+  │   • stock.raw_stream_data    (Silver: Partitioned by Day, Symbol)      │
+  │   • stock.aggregated_data    (Gold: 1m OHLCV & VWAP Metrics)           │
+  │   • stock.market_anomalies   (Gold: Block trades & Price dislocations) │
+  │   • stock.dim_company        (Dimension: Company Profile & Industry)   │
+  └────────────────────────────────────────────────────────────────────────┘
+           ▲                                                ▲
+           │ (Sub-second Distributed SQL)                   │ (Compaction & Quality Maintenance)
+     [ Trino 480 ]                                    [ Apache Airflow 2.10 ]
+           │                                          • iceberg_lakehouse_maintenance
+           ▼                                          • finnhub_dimension_sync
+  [ Apache Superset ]                                 • data_quality_reconciliation
+ (Live BI Dashboards)                                 • pipeline_health_monitor
+```
+
+---
+
+## ⚡ Tech Stack & Component Matrix
+
+| Layer | Technology | Version | Purpose & Technical Scope |
+| :--- | :--- | :--- | :--- |
+| **Ingestion** | Python / WebSockets | 3.11 | Non-blocking tick ingestion from Finnhub API; domain schema validation |
+| **Message Broker** | Apache Kafka | 7.6.1 | Event streaming backbone; idempotent producer (`acks=all`), Snappy compression |
+| **DLQ Isolation** | Kafka Topic (`dlq`) | 7.6.1 | Dead Letter Queue capturing schema violations with failure stack traces |
+| **Stream Processing** | PySpark Structured Streaming | 3.5.1 | Event-time watermarking, 1-minute tumbling windows, OHLCV/VWAP computation |
+| **Lakehouse Format** | Apache Iceberg | v2 Spec | ACID transactions, hidden partitioning, schema evolution, snapshot isolation |
+| **Object Storage** | MinIO | Latest | S3-compatible cloud object storage (`s3a://warehouse/stock`) |
+| **Metastore** | Hive Metastore + PostgreSQL | 3.1.3 | Centralized ACID metadata catalog for Spark and Trino engines |
+| **Query Engine** | Trino | 480 | Distributed federated SQL engine over Iceberg metadata |
+| **Workflow Engine** | Apache Airflow | 2.10.0 | Table compaction (`OPTIMIZE`), snapshot pruning, dimension REST sync, DQ tests |
+| **Visualization** | Apache Superset | 4.0.0 | Real-time BI dashboards, trendlines, and institutional anomaly monitoring |
+
+---
+
+## 💎 Core Engineering Highlights
+
+### 1. Quantitative Financial Analytics (OHLCV & VWAP)
+Processes continuous micro-batches using event-time tumbling windows with watermarking to eliminate late-arriving trade skew:
+- **Open / Close**: Price determined by event timestamp boundaries (`min_by(price, trade_timestamp)`, `max_by(...)`).
+- **High / Low**: Maximum and minimum executed tick price in the window.
+- **VWAP (Volume-Weighted Average Price)**: Continuous formula computed in-stream:
+  $$\text{VWAP} = \frac{\sum (\text{Price} \times \text{Volume})}{\sum \text{Volume}}$$
+- **Rule-based Anomaly Engine**: Detects institutional block trades ($\ge 50,000$ shares) and rapid price dislocations into a dedicated Gold anomaly table.
+
+### 2. Resilient Ingestion & Zero-Loss Dead Letter Queue (DLQ)
+- **Invariant Validation**: Enforces financial integrity at the edge (`price > 0`, `volume > 0`, valid ISO timestamp).
+- **Dead Letter Routing**: Invalid JSON payloads or invariant violations are routed immediately to `stock_trades_dlq` alongside original payload, failure reason, and ingestion timestamp. Prevents streaming job crashes without silent data drops.
+- **Idempotency**: Kafka producer operates with `enable.idempotence=true` to guarantee exactly-once delivery semantics to the broker.
+
+### 3. Open Lakehouse Architecture (Iceberg v2 on MinIO S3)
+- Replaces legacy Hive tables and POSIX file paths with **Apache Iceberg v2 format** backed by **MinIO S3 Object Storage**.
+- Decouples storage from compute, allowing concurrent read/write operations from PySpark and Trino without table lock contention.
+- Uses **Hidden Partitioning** (`day(trade_date)`, `symbol`) to prune file scans during query execution.
+
+### 4. Production Airflow Orchestration & Autonomous Maintenance
+Eliminates the "Small Files Problem" inherent to streaming ingestion via automated maintenance DAGs:
+1. **`iceberg_lakehouse_maintenance`**: Executes Trino table compaction (`ALTER TABLE ... EXECUTE optimize`), expires old snapshots, and evicts orphan data files.
+2. **`finnhub_dimension_sync`**: Ingests company profile and industry metadata from Finnhub REST into `stock.dim_company` (Star Schema enrichment).
+3. **`data_quality_reconciliation`**: Asserts financial constraints ($High \ge Low$, $High \ge Open$, $High \ge Close$, non-negative volumes).
+4. **`pipeline_health_monitor`**: Monitors connection health across Kafka, Trino, Hive Metastore, and MinIO.
+
+---
+
+## 📂 Project Structure
 
 ```text
 .
-├── application/             # Application services & streaming runners
-│   └── services/            # StreamingService (with DLQ), PipelineHealthService
-├── domain/                  # Core domain entities & financial use cases
-│   ├── entities/            # TradeEvent, StockCandle, DeadLetterEvent, AnomalyEvent
+├── application/             # Application orchestration & streaming runners
+│   └── services/            # StreamingService, PipelineHealthService
+├── domain/                  # Pure domain logic (independent of frameworks)
+│   ├── entities/            # TradeEvent, StockCandle, AnomalyEvent, DeadLetterEvent
 │   └── use_cases/           # IngestTrade, ValidateTrade, DetectAnomaly
-├── infrastructure/          # Adapters for third-party infrastructure
-│   ├── finnhub/             # WebSocketClient (with error routing), MessageParser
+├── infrastructure/          # Adapters and external integrations
+│   ├── finnhub/             # Finnhub WebSocket client & message parsers
 │   ├── kafka/               # KafkaTradeProducer (DLQ enabled), TopicAdmin
 │   ├── spark/               # SessionFactory (S3A), Transformer, TradeAggregator (OHLCV/VWAP)
 │   └── iceberg/             # TableManager, IcebergStreamWriter
 ├── interfaces/              # Orchestration & boundary layers
 │   └── airflow/dags/        # Production DAGs: Maintenance, Dim Sync, DQ, Monitor
-├── docker/                  # Service Dockerfiles & initialization scripts
+├── docker/                  # Service Dockerfiles & configuration
 │   ├── airflow/             # Airflow image with Trino & Requests providers
-│   ├── hive/                # Hive Metastore with PostgreSQL driver & S3A config
-│   ├── minio/               # S3 storage scripts
-│   ├── spark/               # PySpark base image
+│   ├── hive/                # Hive Metastore with PostgreSQL JDBC & S3A jars
+│   ├── minio/               # S3 bucket initialization scripts
+│   ├── spark/               # PySpark streaming worker & master images
 │   ├── trino/               # Trino with Iceberg S3 catalog configuration
-│   └── superset/            # Superset image with Trino driver
-├── scripts/                 # Operational CLI bootstrap and health scripts
-├── tests/                   # Automated unit & integration test suites
-│   ├── unit/                # Domain & parser unit tests
-│   └── integration/         # Spark transformation & aggregation tests
-├── docker-compose.yaml      # Multi-container local orchestration
-├── pytest.ini               # Pytest root configuration
-└── .env.example             # Configuration templates
+│   └── superset/            # Superset image with Trino driver & bootstrap scripts
+├── scripts/                 # Operations, bootstrap, and testing CLI utilities
+│   ├── bootstrap_kafka_topic.py   # Kafka topic provisioner
+│   ├── bootstrap_iceberg.py       # Iceberg schema & table DDL provisioner
+│   ├── check_pipeline_health.py   # Multi-service health heartbeat
+│   └── seed_demo_data.py          # Realistic historical candle & anomaly generator
+├── tests/                   # Automated test suites
+│   ├── unit/                # Domain entities, validation, and parser tests
+│   └── integration/         # Spark streaming transformation & DLQ tests
+├── docker-compose.yaml      # Multi-service container topology
+├── pytest.ini               # Pytest configuration
+└── .env.example             # Environment template
 ```
 
 ---
 
-## 🚀 Key Engineering Highlights
-
-### 1. Financial Analytics: OHLCV & VWAP
-Unlike naive streaming tutorials that only calculate average prices, this platform computes real-time quantitative trading metrics using PySpark Structured Streaming window functions:
-- **Open**: Earliest price in window (`min_by(price, trade_timestamp)`)
-- **High**: Peak price in window (`max(price)`)
-- **Low**: Lowest price in window (`min(price)`)
-- **Close**: Latest price in window (`max_by(price, trade_timestamp)`)
-- **VWAP**: Volume-Weighted Average Price: $\text{VWAP} = \frac{\sum (\text{Price} \times \text{Volume})}{\sum \text{Volume}}$
-- **Anomaly Stream**: Real-time detection of large block trades ($\ge 50,000$ shares) and rapid price dislocations.
-
-### 2. Resilient Ingestion & Dead Letter Queue (DLQ)
-- **Zero Data Loss**: Any trade failing JSON parsing or domain invariants (`price <= 0`, `volume < 0`) is automatically published to `stock_trades_dlq` along with error reason and audit timestamps.
-- **Idempotent Kafka Producer**: Enabled with `enable.idempotence=true`, `acks=all`, and `snappy` compression.
-
-### 3. S3 Cloud-Native Lakehouse (MinIO + Apache Iceberg v2)
-- Replaces POSIX file directories with **MinIO S3-compatible Object Storage** (`s3a://warehouse/stock`).
-- Decouples compute (Spark/Trino) from storage (S3).
-- Uses Iceberg **Format Version 2** with hash write distribution and daily partition specs.
-
-### 4. Production Airflow Orchestration (No Anti-Patterns)
-Instead of misusing Airflow as a Docker container starter, Airflow performs real data platform operations:
-1. **`iceberg_lakehouse_maintenance`**: Executes Trino compaction (`EXECUTE optimize`), snapshot expiration (`EXECUTE expire_snapshots`), and orphan file removal (`EXECUTE remove_orphan_files`) to eliminate the **Small Files Problem**.
-2. **`finnhub_dimension_sync`**: Ingests company profile metadata (Industry, Market Cap, IPO date) from Finnhub REST API into `stock.dim_company`.
-3. **`data_quality_reconciliation`**: Asserts financial contracts (no negative prices, $High \ge Low$, $High \ge Open$, $High \ge Close$).
-4. **`pipeline_health_monitor`**: Monitors service health across Kafka, Trino, and MinIO.
-
----
-
-## ⚡ Quickstart Guide
+## 🚀 Quickstart
 
 ### 1. Prerequisites
-- Docker Engine & Docker Compose (v2.20+)
-- Python 3.10+ (for local development)
-- Finnhub API Key (get free key at [finnhub.io](https://finnhub.io))
+- **Docker Engine** & **Docker Compose v2** (v2.20+)
+- **Python 3.10+**
+- **Finnhub API Key** (Free tier from [finnhub.io](https://finnhub.io))
 
 ### 2. Configure Environment
 ```bash
 cp .env.example .env
-# Edit .env and insert your FINNHUB_API_KEY
+# Edit .env and supply your FINNHUB_API_KEY
 ```
 
-### 3. Launch Platform Infrastructure
+### 3. Start Infrastructure Stack
 ```bash
 docker compose up --build -d
 ```
 
-### 4. Bootstrap Kafka Topics & Iceberg Lakehouse
+### 4. Bootstrap Lakehouse Schema & Topics
 ```bash
-# Bootstrap Kafka data topic and DLQ topic
+# Provision Kafka topics (data topic + DLQ topic)
 docker compose run --rm stock-producer python3 scripts/bootstrap_kafka_topic.py
 
-# Bootstrap Iceberg namespaces and Medallion tables
+# Provision Iceberg namespaces and Medallion tables
 docker compose exec spark-master python3 scripts/bootstrap_iceberg.py
 ```
 
-### 5. Verify Running Services
+### 5. (Optional) Populate Demo Data
+For offline presentation or immediate BI dashboard visualization with historical OHLCV/VWAP candles:
 ```bash
-docker compose ps
+python scripts/seed_demo_data.py
 ```
 
 ---
 
-## 🌐 Service Web UIs & Endpoints
+## 🌐 Service Catalog & Endpoints
 
-| Service | Port | Endpoint | Credentials |
+| Service | Port | Endpoint URL | Default Credentials |
 | :--- | :--- | :--- | :--- |
+| **Trino Query Engine** | `8080` | [http://localhost:8080](http://localhost:8080) | User: `trino` |
 | **MinIO S3 Console** | `9001` | [http://localhost:9001](http://localhost:9001) | `admin` / `admin12345` |
-| **MinIO S3 API** | `9000` | `http://localhost:9000` | `admin` / `admin12345` |
-| **Trino Query UI** | `8080` | [http://localhost:8080](http://localhost:8080) | User: `trino` |
+| **MinIO S3 API** | `9000` | `http://localhost:9000` | Access key / Secret key |
+| **Apache Airflow** | `8088` | [http://localhost:8088](http://localhost:8088) | `admin` / `admin` |
+| **Apache Superset** | `8098` | [http://localhost:8098](http://localhost:8098) | `admin` / `admin` |
 | **Spark Master UI** | `8081` | [http://localhost:8081](http://localhost:8081) | None |
-| **Airflow Web UI** | `8088` | [http://localhost:8088](http://localhost:8088) | `admin` / `admin` |
-| **Superset BI** | `8098` | [http://localhost:8098](http://localhost:8098) | `admin` / `admin` |
-| **Kafka Broker** | `9092` / `29092` | `localhost:29092` | None |
+| **Kafka Broker** | `9092` / `29092` | `localhost:29092` | Internal PLAINTEXT |
 
 ---
 
-## 📊 Analytical SQL Queries (Trino)
+## 📊 Analytical Queries (Trino SQL)
 
-Open the Trino CLI or execute queries in Superset:
+Connect to Trino (`docker compose exec trino trino`) or run queries in Apache Superset SQL Lab:
 
-### 1. Real-time OHLCV & VWAP Candlestick Bars
+### 1. Real-Time OHLCV & VWAP Candlestick Bars
 ```sql
 SELECT
     symbol,
@@ -181,7 +210,7 @@ ORDER BY window_start DESC
 LIMIT 20;
 ```
 
-### 2. Star Schema Analysis: Fact Trades Joined with Dim Company
+### 2. Star Schema Analysis: Aggregated Fact Trades Joined with Dim Company
 ```sql
 SELECT
     c.company_name,
@@ -199,7 +228,7 @@ ORDER BY a.total_volume DESC
 LIMIT 50;
 ```
 
-### 3. Market Anomalies (Block Trades Monitor)
+### 3. Market Anomalies (Institutional Block Trades & Price Shocks)
 ```sql
 SELECT
     symbol,
@@ -216,78 +245,57 @@ LIMIT 25;
 
 ---
 
-## 📈 Real-Time Business Intelligence (Apache Superset)
+## 📈 Real-Time BI Dashboards & Analytical Results
 
-The platform provides out-of-the-box analytical dashboards connected directly to the Trino distributed query engine (`trino://trino@trino:8080/iceberg/stock`):
+The platform delivers production-grade analytical dashboards connected directly to the **Trino** distributed SQL engine (`trino://trino@trino:8080/iceberg/stock`), visualizing streaming metrics processed through the Medallion Lakehouse tiers in **Apache Superset**:
 
-1. **Stock Price & VWAP Trend** (*Time-Series Line Chart*): Plots close price and Volume-Weighted Average Price across 1-minute event-time windows.
-2. **Trading Volume by Symbol** (*Time-Series Bar Chart*): Visualizes liquidity and market depth across active tickers (`BINANCE:BTCUSDT`, `AAPL`, `MSFT`, `AMZN`, `GOOGL`).
-3. **Total Processed Trades** (*Big Number with Trendline*): Live KPI counter measuring streaming throughput.
-4. **Real-time Market Anomalies** (*Interactive Table*): Audit log of detected institutional block trades ($\ge 50,000$ shares) and rapid price deviations.
+### 1. Market Liquidity & Trading Volume by Symbol
+Visualizes real-time aggregated trading volumes across active assets (`AAPL`, `GOOGL`, `MSFT`, `AMZN`, `BINANCE:BTCUSDT`), enabling rapid detection of high-activity periods and market depth across 1-minute event windows.
 
-> **Auto-Refresh**: Enable the Superset dashboard 10-second auto-refresh interval for zero-reload live financial monitoring.
+<p align="center">
+  <img src="images/image-1.jpg" alt="Trading Volume by Stock Symbol" width="850">
+</p>
 
----
+### 2. Capital Turnover & Market Share Breakdown
+A dynamic donut visualization displaying proportional trade value and liquidity allocation across tracked equities and cryptocurrency pairs.
 
-## ⚡ Demo Data Generation
+<p align="center">
+  <img src="images/image-2.jpg" alt="Traded Value Distribution" width="850">
+</p>
 
-To quickly populate the Lakehouse with realistic historical candlestick trends and anomaly events for portfolio presentation and dashboard visualization:
+### 3. Real-Time Silver Stream Ingestion Audit
+A live tabular micro-batch inspection view in Superset displaying raw execution timestamps, symbols, tick prices, and deduplicated volumes queried directly from the Iceberg Silver layer (`iceberg.stock.raw_stream_data`).
 
-```bash
-# Seed 120 historical 1-minute OHLCV/VWAP candles per symbol + anomaly events
-python scripts/seed_demo_data.py
-```
+<p align="center">
+  <img src="images/image.jpg" alt="Real-Time Trade Feed Table" width="850">
+</p>
 
 ---
 
 ## 🧪 Automated Testing
 
-Run the test suite locally with `pytest`:
+Execute the test suite with `pytest`:
 
 ```bash
-# Run full unit test suite (OHLCV formulas, DLQ serialization, Finnhub parser, settings)
 pytest -v
+```
+
+```text
+tests/unit/test_anomaly_detection.py::test_detect_large_block_trade PASSED
+tests/unit/test_anomaly_detection.py::test_detect_extreme_price_movement PASSED
+tests/unit/test_anomaly_detection.py::test_normal_trade_has_no_anomaly PASSED
+tests/unit/test_dead_letter.py::test_dead_letter_serialization PASSED
+tests/unit/test_finnhub_parser.py::test_finnhub_message_parser_parses_trade_events PASSED
+tests/unit/test_settings.py::test_settings_from_env PASSED
+tests/unit/test_stock_candle.py::test_stock_candle_serialization PASSED
+tests/unit/test_validate_trade.py::test_validate_trade_accepts_valid_trade PASSED
+tests/unit/test_validate_trade.py::test_validate_trade_rejects_non_positive_price PASSED
+
+============================== 9 passed in 0.11s ==============================
 ```
 
 ---
 
-## ☁️ 24/7 Production Deployment (Cloud VM)
+## 📜 License
 
-When running locally, stopping the host machine terminates the Docker daemon. To run this streaming platform 24/7 continuously:
-
-1. **Provision a Cloud VM**:
-   - **Oracle Cloud (OCI) Always Free**: 4 OCPUs, 24 GB RAM Ampere A1 Compute instance (100% free forever).
-   - **AWS / GCP / DigitalOcean**: 4 vCPU, 8–16 GB RAM Ubuntu instance.
-2. **Deploy via Docker Compose**:
-   ```bash
-   git clone https://github.com/Bui-Tien-Dat-2808/Fintech-Finance.git
-   cd Fintech-Finance
-   cp .env.example .env  # set your FINNHUB_API_KEY
-   docker compose up --build -d
-   ```
-3. The platform will run autonomously around the clock, continuously streaming market data and executing Airflow maintenance workflows.
-
-## 💼 CV Descriptions & Portfolio Highlights
-
-### Format A: Concise 1-Page Resume Format (Matches PDF Layout)
-```markdown
-Real-Time Stock Data Lakehouse                               Mar 2026 - Apr 2026
-
-• Description: Designed and built an end-to-end Medallion Lakehouse streaming platform ingesting real-time stock trades from Finnhub WebSocket into Apache Iceberg on MinIO S3 object storage using PySpark Structured Streaming.
-
-• Tech stack: Python, Apache Iceberg, MinIO (S3), PySpark, Apache Kafka, Trino, Apache Airflow, Apache Superset, Docker.
-
-• Outcome: Delivered a sub-second financial streaming platform computing real-time OHLCV and VWAP metrics, featuring a Kafka Dead Letter Queue (DLQ) for zero data loss, automated Airflow lakehouse compaction, and an interactive Superset trading dashboard.
-
-• Project link: https://github.com/Bui-Tien-Dat-2808/Fintech-Finance
-```
-
-### Format B: Detailed Bullet Points (For 2-Page CVs, Portfolio & LinkedIn)
-> **Real-Time Financial Streaming Lakehouse Platform** *(Mar 2026 – Apr 2026)*  
-> *Tech Stack: Apache Iceberg, MinIO (S3), PySpark, Apache Kafka, Trino, Apache Airflow, Apache Superset, Docker, Pytest, Python.*  
-> - **Architecture & Storage**: Engineered an end-to-end Medallion Lakehouse platform ingesting live trade events from Finnhub WebSocket; implemented Apache Iceberg v2 open table format on MinIO S3 object storage with Hive Metastore catalog, enabling ACID transactions, hidden partitioning, and schema evolution.
-> - **Streaming & Financial Analytics**: Built PySpark Structured Streaming jobs with event-time watermarking and 1-minute tumbling windows; computed quantitative trading indicators including OHLCV candlesticks and Volume-Weighted Average Price (VWAP) with sub-second latency.
-> - **Resilience & Fault Tolerance**: Designed an idempotent Kafka producer with a Dead Letter Queue (DLQ) pattern, automatically isolating malformed ticks and preventing data corruption with zero silent drops.
-> - **Anomaly Detection**: Developed real-time rule-based anomaly detection streaming filters to flag institutional large block trades ($\ge 50,000$ shares) and price dislocation events into a dedicated Iceberg Gold table.
-> - **Orchestration & Data Quality**: Orchestrated 4 production Airflow DAGs automating Iceberg table maintenance (small-file compaction, snapshot expiration, orphan file cleanup), Finnhub REST dimension synchronization (Star-Schema), and continuous data quality invariant assertions.
-> - **Serving & Visualization**: Integrated Trino distributed SQL query engine with Apache Superset to deliver real-time interactive dashboards with 10-second auto-refreshing financial KPIs.
+Distributed under the Apache 2.0 License.

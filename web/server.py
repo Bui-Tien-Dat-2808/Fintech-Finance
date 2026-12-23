@@ -6,7 +6,9 @@ import logging
 import os
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -272,7 +274,7 @@ def api_refresh_live(request: Request) -> dict[str, Any]:
 
     api_key = os.getenv("FINNHUB_API_KEY", "").strip()
     if not api_key:
-        raise HTTPException(status_code=503, detail="Live refresh unavailable: FINNHUB_API_KEY not configured")
+        raise HTTPException(status_code=503, detail="Live refresh is temporarily unavailable.")
 
     ttl = _get_refresh_ttl_seconds()
     now = time.monotonic()
@@ -283,10 +285,11 @@ def api_refresh_live(request: Request) -> dict[str, Any]:
             remaining = int(ttl - elapsed)
             return {
                 "status": "cached",
-                "message": f"Data refreshed recently. Next live fetch available in {remaining}s.",
+                "message": f"Market data is up to date. Next live sync available in {remaining}s.",
                 "retry_after_seconds": remaining,
             }
 
+        started_at = datetime.now(tz=timezone.utc)
         store = get_store()
         try:
             store.ensure_schema()
@@ -295,6 +298,18 @@ def api_refresh_live(request: Request) -> dict[str, Any]:
             if not companies:
                 sync_dimensions_batch(symbols=symbols, api_key=api_key, store=store)
             result = ingest_quotes_batch(symbols=symbols, api_key=api_key, store=store)
+            finished_at = datetime.now(tz=timezone.utc)
+            store.record_pipeline_run(
+                run_id=f"live-{finished_at.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
+                mode="live_refresh",
+                status="success",
+                symbols_processed=result["symbols_fetched"],
+                records_written=result["symbols_fetched"] + result["candles_built"],
+                anomalies_detected=result["anomalies_detected"],
+                started_at=started_at,
+                finished_at=finished_at,
+                details={"source": "on_demand"},
+            )
             _last_refresh_monotonic = time.monotonic()
             return {
                 "status": "refreshed",

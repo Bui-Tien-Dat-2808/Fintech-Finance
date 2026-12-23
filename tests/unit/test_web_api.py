@@ -140,3 +140,53 @@ def test_overview_masks_internal_errors(monkeypatch) -> None:
     assert resp.status_code == 500
     assert resp.json() == {"detail": "Internal server error"}
     assert "supersecret" not in resp.text
+
+
+def test_index_html_hides_internal_architecture_and_logic() -> None:
+    client = TestClient(web_server.app)
+    resp = client.get("/")
+
+    assert resp.status_code == 200
+    html = resp.text
+    forbidden_terms = [
+        "Neon Postgres",
+        "Cloudflare R2",
+        "dim_company",
+        "Star-Schema",
+        "Star Schema",
+        "Gold 5-min",
+        "Gold OHLCV",
+        "Silver quotes",
+        "GitHub Actions",
+        "Medallion",
+        "FINNHUB_API_KEY",
+    ]
+    for term in forbidden_terms:
+        assert term not in html, f"Internal term leaked in UI HTML: {term}"
+
+
+def test_refresh_records_pipeline_run_and_masks_missing_key(monkeypatch) -> None:
+    client = TestClient(web_server.app)
+    monkeypatch.setattr(web_server, "_last_refresh_monotonic", 0.0)
+
+    # Missing API key must not leak env var name
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    resp_missing = client.post("/api/refresh")
+    assert resp_missing.status_code == 503
+    assert "FINNHUB_API_KEY" not in resp_missing.text
+
+    # Successful refresh must record pipeline_runs timestamp
+    monkeypatch.setenv("FINNHUB_API_KEY", "test-key")
+    mock_store = _make_mock_store()
+    monkeypatch.setattr(web_server, "get_store", lambda: mock_store)
+    monkeypatch.setattr(
+        web_server,
+        "ingest_quotes_batch",
+        lambda **kwargs: {"symbols_fetched": 8, "candles_built": 8, "anomalies_detected": 1},
+    )
+
+    resp_ok = client.post("/api/refresh")
+    assert resp_ok.status_code == 200
+    assert resp_ok.json()["status"] == "refreshed"
+    mock_store.record_pipeline_run.assert_called_once()
+

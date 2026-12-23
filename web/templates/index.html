@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Finnhub Financial Lakehouse | Real-Time Market Analytics</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">FL</div>
+        <div>
+          <h1>Finnhub Financial Lakehouse</h1>
+          <p class="subtitle">Medallion Cloud Serverless Analytics &middot; Neon Postgres + Cloudflare R2</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="statusBadge" class="status-pill status-loading">
+          <span class="dot"></span>
+          <span id="statusText">Connecting...</span>
+        </div>
+        <label class="toggle-control" title="Auto-refresh every 60 seconds">
+          <input type="checkbox" id="autoRefreshToggle" checked />
+          <span>Auto 60s</span>
+        </label>
+        <button id="refreshLiveBtn" class="btn-primary" type="button">
+          Refresh Live
+        </button>
+      </div>
+    </header>
+
+    <div id="toastBanner" class="toast hidden" role="status"></div>
+
+    <section id="emptyStateBanner" class="empty-banner hidden">
+      <div>
+        <strong>No market data loaded yet.</strong>
+        <p>Click <em>Refresh Live</em> above to pull current Finnhub quotes into Neon Postgres, or trigger the GitHub Actions <code>Cloud Financial Data Pipeline</code> workflow.</p>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Platform KPIs">
+      <article class="kpi-card">
+        <span class="kpi-label">Tracked Assets</span>
+        <strong id="kpiSymbols" class="kpi-value mono">--</strong>
+        <span id="kpiBreadth" class="kpi-meta">Waiting for data</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Avg Session Change</span>
+        <strong id="kpiAvgChange" class="kpi-value mono">--</strong>
+        <span class="kpi-meta">Equal-weighted watchlist</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">OHLCV Candles Stored</span>
+        <strong id="kpiCandles" class="kpi-value mono">--</strong>
+        <span class="kpi-meta">Gold 5-min bars + VWAP</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Anomalies Flagged</span>
+        <strong id="kpiAnomalies" class="kpi-value mono">--</strong>
+        <span id="kpiLastRun" class="kpi-meta">Last run: --</span>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Price Action &amp; VWAP Trend</h2>
+          <p class="panel-desc">Real-time close price vs Volume-Weighted Average Price (VWAP) across Gold OHLCV windows</p>
+        </div>
+        <div id="symbolPills" class="symbol-pills" role="tablist" aria-label="Asset selector"></div>
+      </div>
+
+      <div id="selectedSymbolStrip" class="symbol-summary-strip">
+        <div class="summary-item">
+          <span class="label">Selected</span>
+          <strong id="selSymbol" class="mono">--</strong>
+        </div>
+        <div class="summary-item">
+          <span class="label">Last Price</span>
+          <strong id="selPrice" class="mono">--</strong>
+        </div>
+        <div class="summary-item">
+          <span class="label">Change</span>
+          <strong id="selChange" class="mono">--</strong>
+        </div>
+        <div class="summary-item">
+          <span class="label">Session High / Low</span>
+          <strong id="selHighLow" class="mono">--</strong>
+        </div>
+        <div class="summary-item">
+          <span class="label">Latest Quote (UTC)</span>
+          <strong id="selUpdated" class="mono">--</strong>
+        </div>
+      </div>
+
+      <div class="chart-wrap chart-tall">
+        <canvas id="priceVwapChart"></canvas>
+      </div>
+    </section>
+
+    <section class="two-col-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Session Performance by Symbol (%)</h2>
+            <p class="panel-desc">Intraday percentage return across tracked equities &amp; crypto</p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="performanceBarChart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Market Cap / Valuation Share</h2>
+            <p class="panel-desc">Proportional distribution from Star-Schema <code>dim_company</code></p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="marketShareDonutChart"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <section class="two-col-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Market Anomalies Feed</h2>
+            <p class="panel-desc">Price shocks (&ge;3%), intraday volatility (&ge;4%), &amp; block trades (&ge;50k)</p>
+          </div>
+          <select id="severityFilter" class="select-input" aria-label="Filter anomalies by severity">
+            <option value="">All Severities</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="INFO">INFO</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Symbol</th>
+                <th>Type</th>
+                <th>Price</th>
+                <th>Severity</th>
+              </tr>
+            </thead>
+            <tbody id="anomaliesTableBody">
+              <tr><td colspan="5" class="muted-cell">Loading anomalies...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Company Profiles (Star Schema)</h2>
+            <p class="panel-desc"><code>dim_company</code> joined with live Silver quotes</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Company / Asset</th>
+                <th>Sector</th>
+                <th>Price</th>
+                <th>24h %</th>
+              </tr>
+            </thead>
+            <tbody id="companiesTableBody">
+              <tr><td colspan="5" class="muted-cell">Loading company profiles...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </div>
+</body>
+</html>

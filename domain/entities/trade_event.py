@@ -12,7 +12,7 @@ class TradeEvent:
 
     symbol: str
     price: Decimal
-    volume: int
+    volume: float | int
     trade_timestamp: datetime
     ingestion_timestamp: datetime
     source: str = "finnhub"

@@ -1,0 +1,62 @@
+name: Cloud Financial Data Pipeline
+
+on:
+  schedule:
+    # Offset 3 min from top-of-hour to reduce GitHub Actions cron jitter.
+    # Public repo: unlimited free minutes (5-min cadence = 288 runs/day x 8 symbols = 2,304 calls/day, <3% of Finnhub 60/min quota).
+    # Private repo (2,000 min/month free tier): switch to "3,18,33,48 * * * *" (15-min cadence).
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Pipeline execution mode"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - auto
+          - full
+          - quotes
+          - dimensions
+          - prune
+
+concurrency:
+  group: finnhub-cloud-pipeline
+  cancel-in-progress: false
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      POSTGRES_SSLMODE: ${{ secrets.POSTGRES_SSLMODE || 'require' }}
+      STOCK_SYMBOLS: ${{ vars.STOCK_SYMBOLS || 'AAPL,MSFT,AMZN,GOOGL,NVDA,TSLA,META,BINANCE:BTCUSDT' }}
+      S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
+      S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+      S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      S3_REGION: ${{ secrets.S3_REGION || 'auto' }}
+      S3_BUCKET_BRONZE: ${{ secrets.S3_BUCKET_BRONZE || 'finnhub-bronze' }}
+      S3_BUCKET_SILVER: ${{ secrets.S3_BUCKET_SILVER || 'finnhub-silver' }}
+      S3_AUTO_CREATE_BUCKET: "false"
+      STRICT_OBJECT_STORAGE: "false"
+      RETENTION_DAYS: "7"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+
+      - name: Install cloud pipeline dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-cloud.txt
+
+      - name: Run cloud financial pipeline
+        run: python scripts/run_cloud_pipeline.py --mode "${{ github.event.inputs.mode || 'auto' }}"

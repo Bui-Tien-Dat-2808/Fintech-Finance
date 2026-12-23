@@ -13,7 +13,7 @@ class AnomalyEvent:
     symbol: str
     trade_timestamp: datetime
     price: Decimal
-    volume: int
+    volume: float | int
     anomaly_type: str
     description: str
     severity: str = "WARNING"

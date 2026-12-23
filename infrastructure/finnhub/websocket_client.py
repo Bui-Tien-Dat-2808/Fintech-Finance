@@ -97,9 +97,14 @@ class FinnhubWebSocketClient:
                 self._error_handler(message, f"JSON_DECODE_ERROR: {exc}")
             return
 
-        trades = FinnhubMessageParser.parse(parsed)
-        if not trades and parsed.get("type") == "trade":
-            self._logger.warning("Dropped malformed trade payload: %s", parsed)
+        trades, errors = FinnhubMessageParser.parse_with_errors(parsed)
+        for raw_item, reason in errors:
+            self._logger.warning("Dropped malformed trade item (%s): %s", reason, raw_item)
+            if self._error_handler:
+                self._error_handler(raw_item, reason)
+
+        if not trades and not errors and parsed.get("type") == "trade":
+            self._logger.warning("Dropped empty trade payload: %s", parsed)
             if self._error_handler:
                 self._error_handler(message, "MALFORMED_TRADE_SCHEMA")
 

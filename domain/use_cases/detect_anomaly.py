@@ -10,9 +10,11 @@ from domain.entities.trade_event import TradeEvent
 class DetectAnomalyUseCase:
     """Detects simple real-time anomalies for trade events."""
 
-    @staticmethod
-    def inspect(trade: TradeEvent, prev_price: Decimal | None = None) -> AnomalyEvent | None:
-        if trade.volume > 100_000:
+    LARGE_BLOCK_TRADE_THRESHOLD = 50_000
+
+    @classmethod
+    def inspect(cls, trade: TradeEvent, prev_price: Decimal | None = None) -> AnomalyEvent | None:
+        if trade.volume >= cls.LARGE_BLOCK_TRADE_THRESHOLD:
             return AnomalyEvent(
                 symbol=trade.symbol,
                 trade_timestamp=trade.trade_timestamp,

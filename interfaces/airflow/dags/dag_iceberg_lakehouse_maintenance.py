@@ -12,13 +12,18 @@ from airflow import DAG
 from airflow.operators.python import PythonOperator
 
 
+def _trino_namespace() -> tuple[str, str]:
+    catalog = os.getenv("TRINO_CATALOG", "iceberg")
+    schema = os.getenv("TRINO_SCHEMA", "stock")
+    return catalog, schema
+
+
 def get_trino_connection():
     from trino.dbapi import connect
 
     host = os.getenv("TRINO_HOST", "trino")
     port = int(os.getenv("TRINO_PORT", "8080"))
-    catalog = os.getenv("TRINO_CATALOG", "iceberg")
-    schema = os.getenv("TRINO_SCHEMA", "stock")
+    catalog, schema = _trino_namespace()
 
     return connect(
         host=host,
@@ -31,21 +36,23 @@ def get_trino_connection():
 
 def compact_iceberg_tables(**context) -> None:
     """Compacts small Parquet files produced by streaming micro-batches."""
+    catalog, schema = _trino_namespace()
     tables = ["raw_stream_data", "aggregated_data", "market_anomalies"]
     conn = get_trino_connection()
     cursor = conn.cursor()
 
     for table in tables:
-        print(f"Triggering compaction for table: stock.{table}")
-        query = f"ALTER TABLE iceberg.stock.{table} EXECUTE optimize(file_size_threshold => '32MB')"
+        print(f"Triggering compaction for table: {schema}.{table}")
+        query = f"ALTER TABLE {catalog}.{schema}.{table} EXECUTE optimize(file_size_threshold => '32MB')"
         try:
             cursor.execute(query)
-            print(f"Successfully optimized table stock.{table}")
+            print(f"Successfully optimized table {schema}.{table}")
         except Exception as exc:
-            # Fallback to system procedure if optimize syntax varies across Trino releases
             print(f"Standard optimize query exception: {exc}. Trying rewrite_data_files procedure...")
             try:
-                cursor.execute(f"CALL iceberg.system.rewrite_data_files(schema => 'stock', table => '{table}')")
+                cursor.execute(
+                    f"CALL {catalog}.system.rewrite_data_files(schema => '{schema}', table => '{table}')"
+                )
                 print(f"Successfully ran rewrite_data_files on {table}")
             except Exception as e:
                 print(f"Warning: Compaction for {table} failed: {e}")
@@ -55,16 +62,17 @@ def compact_iceberg_tables(**context) -> None:
 
 def expire_iceberg_snapshots(**context) -> None:
     """Expires old Iceberg table snapshots to prevent metadata bloat."""
+    catalog, schema = _trino_namespace()
     tables = ["raw_stream_data", "aggregated_data"]
     conn = get_trino_connection()
     cursor = conn.cursor()
 
     for table in tables:
-        print(f"Expiring snapshots older than 7 days for table: stock.{table}")
-        query = f"ALTER TABLE iceberg.stock.{table} EXECUTE expire_snapshots(retention_threshold => '7d')"
+        print(f"Expiring snapshots older than 7 days for table: {schema}.{table}")
+        query = f"ALTER TABLE {catalog}.{schema}.{table} EXECUTE expire_snapshots(retention_threshold => '7d')"
         try:
             cursor.execute(query)
-            print(f"Successfully expired snapshots for stock.{table}")
+            print(f"Successfully expired snapshots for {schema}.{table}")
         except Exception as exc:
             print(f"Snapshot expiration notice for {table}: {exc}")
 
@@ -72,13 +80,14 @@ def expire_iceberg_snapshots(**context) -> None:
 
 
 def remove_orphan_files(**context) -> None:
-    """Removes orphan files from MinIO S3 warehouse directory."""
+    """Removes orphan files from S3 warehouse directory."""
+    catalog, schema = _trino_namespace()
     conn = get_trino_connection()
     cursor = conn.cursor()
 
     for table in ["raw_stream_data", "aggregated_data"]:
-        print(f"Removing orphan files for table: stock.{table}")
-        query = f"ALTER TABLE iceberg.stock.{table} EXECUTE remove_orphan_files(retention_threshold => '7d')"
+        print(f"Removing orphan files for table: {schema}.{table}")
+        query = f"ALTER TABLE {catalog}.{schema}.{table} EXECUTE remove_orphan_files(retention_threshold => '7d')"
         try:
             cursor.execute(query)
             print(f"Orphan file cleanup completed for {table}")
@@ -121,4 +130,3 @@ with DAG(
     )
 
     task_compaction >> task_expire_snapshots >> task_remove_orphans
-

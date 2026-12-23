@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: finnhub-financial-lakehouse
+    runtime: docker
+    dockerfilePath: ./web/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: POSTGRES_SSLMODE
+        value: require
+      - key: FINNHUB_API_KEY
+        sync: false
+      - key: STOCK_SYMBOLS
+        value: AAPL,MSFT,AMZN,GOOGL,NVDA,TSLA,META,BINANCE:BTCUSDT
+      - key: CORS_ALLOW_ORIGINS
+        sync: false
+      - key: REFRESH_CACHE_TTL_SECONDS
+        value: "120"
+      - key: API_RATE_LIMIT_PER_MIN
+        value: "60"

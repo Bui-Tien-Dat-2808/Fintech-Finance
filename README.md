@@ -1,16 +1,16 @@
 # Real-Time Financial Streaming Lakehouse Platform
 
-[![CI Pipeline](https://img.shields.io/badge/CI-pytest%20passing-brightgreen)](https://github.com)
-[![Architecture](https://img.shields.io/badge/Architecture-Medallion%20Lakehouse-blue)](https://iceberg.apache.org/)
-[![Storage](https://img.shields.io/badge/Storage-MinIO%20S3-orange)](https://min.io/)
+[![CI Pipeline](https://img.shields.io/badge/CI-pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
+[![Architecture](https://img.shields.io/badge/Architecture-Dual--Mode%20Lakehouse-blue)](https://iceberg.apache.org/)
+[![Cloud Deploy](https://img.shields.io/badge/Cloud-Render%20%7C%20Neon%20%7C%20R2-46E3B7)](render.yaml)
 [![Streaming](https://img.shields.io/badge/Streaming-PySpark%203.5-critical)](https://spark.apache.org/)
 [![Engine](https://img.shields.io/badge/Query%20Engine-Trino%20480-red)](https://trino.io/)
-[![Orchestration](https://img.shields.io/badge/Orchestration-Airflow%202.10-teal)](https://airflow.apache.org/)
+[![Orchestration](https://img.shields.io/badge/Orchestration-Airflow%20%7C%20GH%20Actions-teal)](https://airflow.apache.org/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
 
-An enterprise-grade, real-time financial streaming lakehouse platform built with **Apache Iceberg**, **MinIO (S3 Object Storage)**, **Apache Kafka**, **PySpark Structured Streaming**, **Trino**, and **Apache Airflow**.
-
-The system ingests live market trade ticks via **Finnhub WebSocket**, isolates malformed data through **Dead Letter Queues (DLQ)**, calculates real-time **OHLCV Candlesticks** and **VWAP (Volume-Weighted Average Price)** over event-time tumbling windows, writes ACID tables using the **Medallion Architecture**, and orchestrates autonomous lakehouse compaction and dimension synchronization.
+An enterprise-grade, **Dual-Mode** real-time financial lakehouse platform running from a single codebase:
+1. **Mode 1 — Local Docker Lakehouse:** Full streaming stack with **Finnhub WebSocket**, **Apache Kafka (+ DLQ)**, **PySpark Structured Streaming**, **Apache Iceberg v2**, **MinIO S3**, **Trino**, **Apache Airflow**, and **Apache Superset**.
+2. **Mode 2 — Cloud 24/7 Serverless (0 VND on Render):** Scheduled **GitHub Actions** pipeline (`scripts/run_cloud_pipeline.py`) archiving Bronze JSON & Silver Parquet to **Cloudflare R2**, loading OHLCV/VWAP & anomalies into **Neon Serverless Postgres** (with 7-day detail retention), and serving a live **FastAPI Financial Dashboard** on **Render** (`render.yaml`, `< 150 MB RAM`).
 
 ---
 
@@ -112,12 +112,21 @@ Eliminates the "Small Files Problem" inherent to streaming ingestion via automat
 │   ├── entities/            # TradeEvent, StockCandle, AnomalyEvent, DeadLetterEvent
 │   └── use_cases/           # IngestTrade, ValidateTrade, DetectAnomaly
 ├── infrastructure/          # Adapters and external integrations
-│   ├── finnhub/             # Finnhub WebSocket client & message parsers
+│   ├── database/            # Neon Postgres Cloud Store (SSL, keepalive, auto-recovery)
+│   ├── finnhub/             # Finnhub WebSocket client & fault-tolerant message parser
 │   ├── kafka/               # KafkaTradeProducer (DLQ enabled), TopicAdmin
 │   ├── spark/               # SessionFactory (S3A), Transformer, TradeAggregator (OHLCV/VWAP)
+│   ├── storage/             # Shared boto3 S3 client (Cloudflare R2 / S3-compatible)
 │   └── iceberg/             # TableManager, IcebergStreamWriter
 ├── interfaces/              # Orchestration & boundary layers
 │   └── airflow/dags/        # Production DAGs: Maintenance, Dim Sync, DQ, Monitor
+├── web/                     # Lean Render Cloud Web App (FastAPI + Financial Dashboard)
+│   ├── Dockerfile           # Python 3.11-slim (<150MB RAM, Render Free Tier ready)
+│   ├── requirements-web.txt # Minimal web runtime dependencies
+│   ├── server.py            # REST API (/api/health, /api/overview, /api/candles, /api/anomalies)
+│   ├── templates/index.html # Real-time Financial Terminal UI
+│   └── static/              # Stylesheet and Chart.js dashboard controller
+├── .github/workflows/       # CI quality gate & 24/7 Cloud Serverless cron pipeline
 ├── docker/                  # Service Dockerfiles & configuration
 │   ├── airflow/             # Airflow image with Trino & Requests providers
 │   ├── hive/                # Hive Metastore with PostgreSQL JDBC & S3A jars
@@ -125,17 +134,20 @@ Eliminates the "Small Files Problem" inherent to streaming ingestion via automat
 │   ├── spark/               # PySpark streaming worker & master images
 │   ├── trino/               # Trino with Iceberg S3 catalog configuration
 │   └── superset/            # Superset image with Trino driver & bootstrap scripts
-├── scripts/                 # Operations, bootstrap, and testing CLI utilities
+├── scripts/                 # Operations, bootstrap, and cloud CLI utilities
 │   ├── bootstrap_kafka_topic.py   # Kafka topic provisioner
 │   ├── bootstrap_iceberg.py       # Iceberg schema & table DDL provisioner
 │   ├── check_pipeline_health.py   # Multi-service health heartbeat
+│   ├── run_cloud_pipeline.py      # Serverless Cloud orchestrator (R2 + Neon Postgres)
 │   └── seed_demo_data.py          # Realistic historical candle & anomaly generator
 ├── tests/                   # Automated test suites
-│   ├── unit/                # Domain entities, validation, and parser tests
+│   ├── unit/                # Domain, parser, cloud pipeline, and FastAPI endpoint tests
 │   └── integration/         # Spark streaming transformation & DLQ tests
-├── docker-compose.yaml      # Multi-service container topology
+├── docker-compose.yaml      # Local enterprise multi-container topology
+├── render.yaml              # Render Blueprint for Cloud Web Service
+├── requirements-cloud.txt   # Lean GitHub Actions cloud pipeline dependencies
 ├── pytest.ini               # Pytest configuration
-└── .env.example             # Environment template
+└── .env.example             # Environment template (Local + Cloud)
 ```
 
 ---
@@ -172,6 +184,14 @@ For offline presentation or immediate BI dashboard visualization with historical
 ```bash
 python scripts/seed_demo_data.py
 ```
+
+### 6. Cloud 24/7 Deployment (Render + Neon Postgres + Cloudflare R2 + GitHub Actions)
+- **Pipeline Runner:** Configure GitHub Actions Secrets (`FINNHUB_API_KEY`, `DATABASE_URL`, and optionally `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`) and trigger **Cloud Financial Data Pipeline** (`mode: full`).
+- **Render Web Service:** Connect this repository via **New -> Blueprint** using [`render.yaml`](render.yaml) (Dockerfile: `web/Dockerfile`, Health Check: `/api/health`).
+- **Local Web Preview:**
+  ```bash
+  uvicorn web.server:app --host 0.0.0.0 --port 8000
+  ```
 
 ---
 

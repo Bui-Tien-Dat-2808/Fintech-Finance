@@ -12,6 +12,12 @@ from airflow import DAG
 from airflow.operators.python import PythonOperator
 
 
+def _sql_escape(val: object) -> str:
+    if val is None:
+        return ""
+    return str(val).replace("'", "''")
+
+
 def sync_finnhub_company_dimensions(**context) -> None:
     """Fetches company profile data from Finnhub REST API and inserts into Iceberg dim_company."""
     import requests
@@ -26,6 +32,7 @@ def sync_finnhub_company_dimensions(**context) -> None:
     port = int(os.getenv("TRINO_PORT", "8080"))
     catalog = os.getenv("TRINO_CATALOG", "iceberg")
     schema = os.getenv("TRINO_SCHEMA", "stock")
+    table = f"{catalog}.{schema}.dim_company"
 
     conn = connect(
         host=host,
@@ -36,9 +43,8 @@ def sync_finnhub_company_dimensions(**context) -> None:
     )
     cursor = conn.cursor()
 
-    # Ensure table exists
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS iceberg.stock.dim_company (
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS {table} (
             symbol VARCHAR,
             company_name VARCHAR,
             country VARCHAR,
@@ -54,6 +60,10 @@ def sync_finnhub_company_dimensions(**context) -> None:
     now_iso = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.000000 UTC")
 
     for symbol in symbols:
+        if ":" in symbol:
+            print(f"Skipping non-equity symbol for /stock/profile2: {symbol}")
+            continue
+
         url = f"{rest_url}/stock/profile2"
         params = {"symbol": symbol, "token": api_key}
         try:
@@ -67,23 +77,23 @@ def sync_finnhub_company_dimensions(**context) -> None:
                 print(f"No profile returned for symbol {symbol}")
                 continue
 
-            company_name = profile.get("name", "").replace("'", "''")
-            country = profile.get("country", "")
-            currency = profile.get("currency", "")
-            exchange = profile.get("exchange", "")
-            ipo = profile.get("ipo", "")
-            market_cap = float(profile.get("marketCapitalization", 0.0))
-            industry = profile.get("finnhubIndustry", "").replace("'", "''")
+            safe_symbol = _sql_escape(symbol)
+            company_name = _sql_escape(profile.get("name"))
+            country = _sql_escape(profile.get("country"))
+            currency = _sql_escape(profile.get("currency"))
+            exchange = _sql_escape(profile.get("exchange"))
+            ipo = _sql_escape(profile.get("ipo"))
+            market_cap = float(profile.get("marketCapitalization") or 0.0)
+            industry = _sql_escape(profile.get("finnhubIndustry"))
 
-            # Delete old record if exists, then insert updated dimension
-            cursor.execute(f"DELETE FROM iceberg.stock.dim_company WHERE symbol = '{symbol}'")
+            cursor.execute(f"DELETE FROM {table} WHERE symbol = '{safe_symbol}'")
 
             insert_query = f"""
-                INSERT INTO iceberg.stock.dim_company (
+                INSERT INTO {table} (
                     symbol, company_name, country, currency, exchange, ipo_date,
                     market_capitalization, finnhub_industry, updated_at
                 ) VALUES (
-                    '{symbol}', '{company_name}', '{country}', '{currency}', '{exchange}',
+                    '{safe_symbol}', '{company_name}', '{country}', '{currency}', '{exchange}',
                     '{ipo}', {market_cap}, '{industry}', TIMESTAMP '{now_iso}'
                 )
             """
@@ -117,4 +127,3 @@ with DAG(
         task_id="sync_company_profiles",
         python_callable=sync_finnhub_company_dimensions,
     )
-

@@ -53,6 +53,24 @@ def _make_mock_store() -> MagicMock:
             "trade_date": "2026-12-23",
         }
     ]
+    store.get_candles_multi.return_value = {
+        "AAPL": store.get_candles.return_value,
+        "BINANCE:BTCUSDT": [
+            {
+                "symbol": "BINANCE:BTCUSDT",
+                "window_start": "2026-12-23T12:00:00+00:00",
+                "window_end": "2026-12-23T12:05:00+00:00",
+                "open_price": 84000.0,
+                "high_price": 84500.0,
+                "low_price": 83900.0,
+                "close_price": 84250.0,
+                "vwap": 84216.67,
+                "total_volume": 25.5,
+                "trade_count": 1,
+                "trade_date": "2026-12-23",
+            }
+        ],
+    }
     store.get_anomalies.return_value = [
         {
             "symbol": "NVDA",
@@ -117,6 +135,12 @@ def test_overview_candles_anomalies_and_companies(monkeypatch) -> None:
     assert candles.status_code == 200
     assert candles.json()["symbol"] == "AAPL"
     assert candles.json()["count"] == 1
+
+    all_candles = client.get("/api/candles?symbol=ALL&limit=60")
+    assert all_candles.status_code == 200
+    assert all_candles.json()["symbol"] == "ALL"
+    assert "AAPL" in all_candles.json()["series"]
+    assert "BINANCE:BTCUSDT" in all_candles.json()["series"]
 
     anomalies = client.get("/api/anomalies?severity=high")
     assert anomalies.status_code == 200

@@ -3,11 +3,13 @@
 const state = {
   activeFlow: "all",
   chartMode: "vwap",
-  selectedSymbol: null,
+  selectedSymbol: "ALL",
+  primaryChartKind: null, // "multi" | "single"
   allQuotes: [],
   allCompanies: [],
   allAnomalies: [],
   latestCandles: [],
+  multiSeriesCache: {},
   totalCandlesCount: 0,
   latestRunAt: null,
   charts: {
@@ -44,6 +46,12 @@ const FLOW_NOTES = {
   all: "Showing US equities & digital assets",
   equities: "Focused on US equity capital flow",
   crypto: "Focused on 24/7 digital asset liquidity",
+};
+
+const FLOW_TITLES = {
+  all: "All Markets",
+  equities: "US Equities",
+  crypto: "Crypto",
 };
 
 const prefersReducedMotion = () =>
@@ -233,14 +241,23 @@ function updateKpis(quotes, anomalies) {
 
 function selectSymbol(symbol, { scrollToChart = false } = {}) {
   if (!symbol) return;
-  if (!matchesFlow(symbol)) {
-    setActiveFlow("all");
+  if (symbol !== "ALL" && !matchesFlow(symbol)) {
+    setActiveFlow("all", { targetSymbol: symbol });
+    if (scrollToChart) {
+      document.getElementById("primaryChartPanel")?.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+    return;
   }
+
   state.selectedSymbol = symbol;
   renderSymbolPills(getFilteredQuotes());
   updateSelectedSummary(true);
   renderCompanies(getFilteredCompanies());
-  loadCandles(symbol);
+  loadPrimaryChart();
+
   if (scrollToChart) {
     document.getElementById("primaryChartPanel")?.scrollIntoView({
       behavior: prefersReducedMotion() ? "auto" : "smooth",
@@ -254,9 +271,22 @@ function renderSymbolPills(quotes) {
   container.innerHTML = "";
   if (!quotes.length) return;
 
-  if (!state.selectedSymbol || !quotes.some((q) => q.symbol === state.selectedSymbol)) {
-    state.selectedSymbol = quotes[0].symbol;
+  if (
+    state.selectedSymbol !== "ALL" &&
+    !quotes.some((q) => q.symbol === state.selectedSymbol)
+  ) {
+    state.selectedSymbol = "ALL";
   }
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.role = "tab";
+  const allActive = state.selectedSymbol === "ALL";
+  allBtn.setAttribute("aria-selected", String(allActive));
+  allBtn.className = `symbol-pill symbol-pill-all${allActive ? " active" : ""}`;
+  allBtn.textContent = "All";
+  allBtn.addEventListener("click", () => selectSymbol("ALL"));
+  container.appendChild(allBtn);
 
   for (const quote of quotes) {
     const isActive = quote.symbol === state.selectedSymbol;
@@ -275,8 +305,68 @@ function renderSymbolPills(quotes) {
 }
 
 function updateSelectedSummary(shouldPulse = false) {
-  const quote = getFilteredQuotes().find((q) => q.symbol === state.selectedSymbol);
+  const quotes = getFilteredQuotes();
   const strip = document.getElementById("selectedSymbolStrip");
+  const titleEl = document.getElementById("primaryChartTitle");
+  const descEl = document.getElementById("primaryChartDesc");
+  const modeSwitcher = document.getElementById("chartModeSwitcher");
+
+  if (state.selectedSymbol === "ALL") {
+    titleEl.textContent = `${FLOW_TITLES[state.activeFlow] || "All Markets"} — Relative Performance`;
+    descEl.textContent = "Comparing all tracked assets together — click any symbol pill above to view its dedicated chart";
+    modeSwitcher.classList.add("hidden");
+
+    document.getElementById("selLabel1").textContent = "Scope";
+    document.getElementById("selLabel2").textContent = "Top Mover";
+    document.getElementById("selLabel3").textContent = "Avg Return";
+    document.getElementById("selLabel4").textContent = "Market Breadth";
+    document.getElementById("selLabel5").textContent = "Latest Quote (UTC)";
+
+    if (!quotes.length) {
+      document.getElementById("selSymbol").textContent = "--";
+      document.getElementById("selPrice").textContent = "--";
+      document.getElementById("selChange").textContent = "--";
+      document.getElementById("selHighLow").textContent = "--";
+      document.getElementById("selUpdated").textContent = "--";
+      return;
+    }
+
+    const sorted = [...quotes].sort(
+      (a, b) => Number(b.percent_change || 0) - Number(a.percent_change || 0)
+    );
+    const top = sorted[0];
+    const avg = quotes.reduce((s, q) => s + Number(q.percent_change || 0), 0) / quotes.length;
+    const up = quotes.filter((q) => Number(q.percent_change || 0) > 0).length;
+    const down = quotes.filter((q) => Number(q.percent_change || 0) < 0).length;
+    const latestTs = quotes.reduce((latest, q) => {
+      if (!q.quoted_at) return latest;
+      return !latest || new Date(q.quoted_at) > new Date(latest) ? q.quoted_at : latest;
+    }, null);
+
+    document.getElementById("selSymbol").textContent = `${FLOW_TITLES[state.activeFlow]} (${quotes.length})`;
+    document.getElementById("selPrice").textContent = `${displaySymbol(top.symbol)} ${fmtPct(top.percent_change)}`;
+    const avgEl = document.getElementById("selChange");
+    avgEl.textContent = fmtPct(avg);
+    avgEl.className = `mono ${avg >= 0 ? "text-up" : "text-down"}`;
+    document.getElementById("selHighLow").textContent = `${up} up / ${down} down`;
+    document.getElementById("selUpdated").textContent = fmtUtc(latestTs);
+
+    if (shouldPulse) pulseElement(strip, "flash");
+    return;
+  }
+
+  const quote = quotes.find((q) => q.symbol === state.selectedSymbol);
+  titleEl.textContent = `${displaySymbol(state.selectedSymbol)} — Price Action & VWAP`;
+  descEl.textContent = "Close price compared against Volume-Weighted Average Price (VWAP)";
+  modeSwitcher.classList.remove("hidden");
+  requestAnimationFrame(() => moveSlidingIndicator("chartModeSwitcher", "modeIndicator", ".mode-tab.active"));
+
+  document.getElementById("selLabel1").textContent = "Asset";
+  document.getElementById("selLabel2").textContent = "Last Price";
+  document.getElementById("selLabel3").textContent = "Change";
+  document.getElementById("selLabel4").textContent = "Session High / Low";
+  document.getElementById("selLabel5").textContent = "Latest Quote (UTC)";
+
   if (!quote) {
     document.getElementById("selSymbol").textContent = "--";
     document.getElementById("selPrice").textContent = "--";
@@ -300,7 +390,137 @@ function updateSelectedSummary(shouldPulse = false) {
   }
 }
 
-function buildPrimaryDatasets(candles) {
+function destroyPrimaryChartIfKindChanged(nextKind) {
+  if (state.charts.priceVwap && state.primaryChartKind !== nextKind) {
+    state.charts.priceVwap.destroy();
+    state.charts.priceVwap = null;
+  }
+  state.primaryChartKind = nextKind;
+}
+
+function renderMultiAssetChart(seriesMap, quotes) {
+  const tagEl = document.getElementById("chartSessionTag");
+  tagEl.textContent = "All Assets (%)";
+  tagEl.classList.remove("hidden");
+
+  destroyPrimaryChartIfKindChanged("multi");
+
+  const quoteBySymbol = new Map(quotes.map((q) => [q.symbol, q]));
+  const orderedSymbols = quotes.map((q) => q.symbol);
+
+  // Build union of sorted timestamps across filtered symbols
+  const tsSet = new Set();
+  for (const sym of orderedSymbols) {
+    const bars = seriesMap[sym] || [];
+    if (bars.length) {
+      for (const b of bars) tsSet.add(b.window_start);
+    } else {
+      const q = quoteBySymbol.get(sym);
+      if (q && q.quoted_at) tsSet.add(q.quoted_at);
+    }
+  }
+
+  const timestamps = Array.from(tsSet).sort((a, b) => new Date(a) - new Date(b));
+  const labels = timestamps.map((t) => fmtUtc(t).slice(5, 16));
+
+  const datasets = orderedSymbols.map((sym, idx) => {
+    const color = PALETTE[idx % PALETTE.length];
+    const bars = seriesMap[sym] || [];
+    const quote = quoteBySymbol.get(sym);
+    const prevClose = Number(quote?.prev_close || 0);
+    const basePrice =
+      prevClose > 0
+        ? prevClose
+        : Number(bars[0]?.open_price || bars[0]?.close_price || quote?.current_price || 1);
+
+    const barMap = new Map(bars.map((b) => [b.window_start, b]));
+    const rawPrices = [];
+    const pctSeries = timestamps.map((ts) => {
+      const bar = barMap.get(ts);
+      if (bar) {
+        const close = Number(bar.close_price);
+        rawPrices.push(close);
+        if (bars.length === 1 && quote && quote.percent_change !== undefined && quote.percent_change !== null) {
+          return Number(quote.percent_change);
+        }
+        return basePrice > 0 ? Number((((close - basePrice) / basePrice) * 100).toFixed(2)) : 0;
+      }
+      if (!bars.length && quote && quote.quoted_at === ts) {
+        rawPrices.push(Number(quote.current_price));
+        return Number(quote.percent_change || 0);
+      }
+      rawPrices.push(null);
+      return null;
+    });
+
+    const nonNullCount = pctSeries.filter((v) => v !== null).length;
+
+    return {
+      label: displaySymbol(sym),
+      data: pctSeries,
+      rawPrices,
+      borderColor: color,
+      backgroundColor: color,
+      borderWidth: 2,
+      fill: false,
+      tension: 0.25,
+      spanGaps: true,
+      pointRadius: nonNullCount <= 2 ? 5 : 2,
+      pointHoverRadius: 6,
+    };
+  });
+
+  const animDuration = prefersReducedMotion() ? 0 : 450;
+
+  if (state.charts.priceVwap) {
+    state.charts.priceVwap.data.labels = labels;
+    state.charts.priceVwap.data.datasets = datasets;
+    state.charts.priceVwap.update("active");
+    return;
+  }
+
+  const ctx = document.getElementById("priceVwapChart").getContext("2d");
+  state.charts.priceVwap = new Chart(ctx, {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: animDuration, easing: "easeOutQuart" },
+      interaction: { mode: "nearest", axis: "x", intersect: false },
+      plugins: {
+        legend: {
+          labels: { color: "#e6edf7", usePointStyle: true, boxWidth: 10 },
+        },
+        tooltip: {
+          backgroundColor: "rgba(18, 24, 38, 0.96)",
+          borderColor: "#233047",
+          borderWidth: 1,
+          callbacks: {
+            label: (ctxItem) => {
+              const val = ctxItem.parsed.y;
+              const rawPrice = ctxItem.dataset.rawPrices?.[ctxItem.dataIndex];
+              const priceSuffix = rawPrice != null ? ` (${fmtPrice(rawPrice)})` : "";
+              return `${ctxItem.dataset.label}: ${fmtPct(val)}${priceSuffix}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { color: "#8b9bb4", maxTicksLimit: 10 },
+          grid: { color: "rgba(35, 48, 71, 0.45)" },
+        },
+        y: {
+          ticks: { color: "#8b9bb4", callback: (v) => `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(1)}%` },
+          grid: { color: "rgba(35, 48, 71, 0.45)" },
+        },
+      },
+    },
+  });
+}
+
+function buildSingleSymbolDatasets(candles) {
   const fewPoints = candles.length <= 2;
   const pointRadius = fewPoints ? 6 : candles.length > 40 ? 0 : 3;
 
@@ -372,7 +592,7 @@ function buildPrimaryDatasets(candles) {
   ];
 }
 
-function renderPriceVwapChart(candles) {
+function renderSingleSymbolChart(candles) {
   state.latestCandles = candles;
   const tagEl = document.getElementById("chartSessionTag");
   if (candles.length === 1) {
@@ -382,8 +602,10 @@ function renderPriceVwapChart(candles) {
     tagEl.classList.add("hidden");
   }
 
+  destroyPrimaryChartIfKindChanged("single");
+
   const labels = candles.map((c) => fmtUtc(c.window_start).slice(5, 16));
-  const datasets = buildPrimaryDatasets(candles);
+  const datasets = buildSingleSymbolDatasets(candles);
   const animDuration = prefersReducedMotion() ? 0 : 450;
 
   if (state.charts.priceVwap) {
@@ -634,14 +856,15 @@ function applyActiveView({ animateTables = false } = {}) {
     pulseElement(document.getElementById("anomaliesTableBody"));
   }
 
-  if (state.selectedSymbol && quotes.some((q) => q.symbol === state.selectedSymbol)) {
-    loadCandles(state.selectedSymbol);
+  if (quotes.length) {
+    loadPrimaryChart();
   }
 }
 
-function setActiveFlow(flow) {
-  if (state.activeFlow === flow) return;
+function setActiveFlow(flow, { targetSymbol = "ALL" } = {}) {
+  if (state.activeFlow === flow && state.selectedSymbol === targetSymbol) return;
   state.activeFlow = flow;
+  state.selectedSymbol = targetSymbol;
   document.querySelectorAll("#flowSwitcher .flow-tab").forEach((btn) => {
     const active = btn.dataset.flow === flow;
     btn.classList.toggle("active", active);
@@ -660,20 +883,31 @@ function setChartMode(mode) {
     btn.setAttribute("aria-selected", String(active));
   });
   moveSlidingIndicator("chartModeSwitcher", "modeIndicator", ".mode-tab.active");
-  if (state.latestCandles.length) {
-    renderPriceVwapChart(state.latestCandles);
+  if (state.selectedSymbol !== "ALL" && state.latestCandles.length) {
+    renderSingleSymbolChart(state.latestCandles);
   }
 }
 
-async function loadCandles(symbol) {
-  if (!symbol) return;
+async function loadPrimaryChart() {
+  const quotes = getFilteredQuotes();
+  if (!quotes.length) return;
+
   const wrap = document.getElementById("priceChartWrap");
   wrap.classList.add("loading");
   try {
-    const data = await fetchJson(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=120`);
-    renderPriceVwapChart(data.candles || []);
+    if (state.selectedSymbol === "ALL") {
+      const data = await fetchJson("/api/candles?symbol=ALL&limit=60");
+      state.multiSeriesCache = data.series || {};
+      renderMultiAssetChart(state.multiSeriesCache, quotes);
+    } else {
+      const data = await fetchJson(
+        `/api/candles?symbol=${encodeURIComponent(state.selectedSymbol)}&limit=120`
+      );
+      renderSingleSymbolChart(data.candles || []);
+    }
   } catch (err) {
-    showToast(`Could not load price series for ${displaySymbol(symbol)}: ${err.message}`);
+    const label = state.selectedSymbol === "ALL" ? "all assets" : displaySymbol(state.selectedSymbol);
+    showToast(`Could not load price series for ${label}: ${err.message}`);
   } finally {
     wrap.classList.remove("loading");
   }

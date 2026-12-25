@@ -219,10 +219,15 @@ def api_candles(
     limit: int = Query(120, ge=1, le=500),
 ) -> dict[str, Any]:
     _enforce_rate_limit(request)
+    clean_symbol = symbol.strip().upper()
     store = get_store()
     try:
-        candles = store.get_candles(symbol=symbol.strip().upper(), limit=limit)
-        return {"symbol": symbol.strip().upper(), "count": len(candles), "candles": candles}
+        if clean_symbol == "ALL":
+            per_sym_limit = min(limit, 120)
+            series = store.get_candles_multi(limit_per_symbol=per_sym_limit)
+            return {"symbol": "ALL", "series": series}
+        candles = store.get_candles(symbol=clean_symbol, limit=limit)
+        return {"symbol": clean_symbol, "count": len(candles), "candles": candles}
     except Exception:
         logger.exception("Failed to fetch candles for symbol=%s", symbol)
         raise HTTPException(status_code=500, detail="Internal server error")

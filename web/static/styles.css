@@ -456,6 +456,16 @@ body {
   color: var(--accent);
 }
 
+.symbol-pill-all {
+  letter-spacing: 0.02em;
+}
+
+.symbol-pill-all.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(34, 197, 94, 0.16));
+  border-color: var(--accent);
+  color: #e6edf7;
+}
+
 .pill-dot {
   width: 6px;
   height: 6px;

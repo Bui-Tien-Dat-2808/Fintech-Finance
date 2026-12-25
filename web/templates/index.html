@@ -92,10 +92,10 @@
       <div class="panel-header">
         <div>
           <div class="title-row">
-            <h2>Price Action &amp; VWAP</h2>
-            <span id="chartSessionTag" class="session-tag hidden">Snapshot</span>
+            <h2 id="primaryChartTitle">Price Action &amp; Performance</h2>
+            <span id="chartSessionTag" class="session-tag hidden">Multi-Asset (%)</span>
           </div>
-          <p class="panel-desc">Close price compared against Volume-Weighted Average Price (VWAP)</p>
+          <p id="primaryChartDesc" class="panel-desc">Relative return across all tracked assets — select any symbol for Price &amp; VWAP</p>
         </div>
 
         <div class="chart-controls">
@@ -115,23 +115,23 @@
 
       <div id="selectedSymbolStrip" class="symbol-summary-strip">
         <div class="summary-item">
-          <span class="label">Asset</span>
+          <span id="selLabel1" class="label">Scope</span>
           <strong id="selSymbol" class="mono">--</strong>
         </div>
         <div class="summary-item">
-          <span class="label">Last Price</span>
+          <span id="selLabel2" class="label">Top Mover</span>
           <strong id="selPrice" class="mono">--</strong>
         </div>
         <div class="summary-item">
-          <span class="label">Change</span>
+          <span id="selLabel3" class="label">Avg Return</span>
           <strong id="selChange" class="mono">--</strong>
         </div>
         <div class="summary-item">
-          <span class="label">Session High / Low</span>
+          <span id="selLabel4" class="label">Market Breadth</span>
           <strong id="selHighLow" class="mono">--</strong>
         </div>
         <div class="summary-item">
-          <span class="label">Latest Quote (UTC)</span>
+          <span id="selLabel5" class="label">Latest Quote (UTC)</span>
           <strong id="selUpdated" class="mono">--</strong>
         </div>
       </div>

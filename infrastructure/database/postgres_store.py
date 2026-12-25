@@ -465,6 +465,31 @@ class NeonPostgresStore:
 
         return self._execute_with_retry(_op)
 
+    def get_candles_multi(self, limit_per_symbol: int = 60) -> dict[str, list[dict[str, Any]]]:
+        def _op(conn: Any) -> dict[str, list[dict[str, Any]]]:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT symbol, window_start, window_end, open_price, high_price,
+                           low_price, close_price, vwap, total_volume, trade_count, trade_date
+                    FROM (
+                        SELECT *,
+                               ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY window_start DESC) AS rn
+                        FROM fact_ohlcv_candles
+                    ) ranked
+                    WHERE rn <= %s
+                    ORDER BY symbol ASC, window_start ASC
+                    """,
+                    (limit_per_symbol,),
+                )
+                grouped: dict[str, list[dict[str, Any]]] = {}
+                for row in cur.fetchall():
+                    item = dict(row)
+                    grouped.setdefault(item["symbol"], []).append(item)
+                return grouped
+
+        return self._execute_with_retry(_op)
+
     def get_anomalies(self, severity: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         def _op(conn: Any) -> list[dict[str, Any]]:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:

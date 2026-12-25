@@ -1,6 +1,6 @@
 # Real-Time Financial Streaming Lakehouse Platform
 
-- **Live Production Dashboard:** [https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)
+**Live Production Dashboard:** [https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg)](https://finnhub-financial-lakehouse.onrender.com/)
 [![CI Pipeline](https://img.shields.io/badge/CI-23%20pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
@@ -57,15 +57,6 @@ flowchart LR
 - **Hardened Render Web App:** Ultra-lean Docker image (`python:3.11-slim`, `< 150 MB RAM`), zero-DB liveness probe (`/api/health`) preserving Neon scale-to-zero, CSP security headers, per-IP rate limiting, and generic HTTP `500` error masking.
 
 ---
-
-## 🌐 Live Web Dashboard & REST API
-
-Live URL: **[https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)**
-
-### Key Dashboard Capabilities
-- **Animated Asset-Flow Switcher (`All Markets` | `US Equities` | `Crypto`):** Smooth sliding indicator with live KPI count-up animations and synchronized cross-filtering across all charts and tables.
-- **Interactive Charts (`Price & VWAP` | `High / Low Band`):** In-place Chart.js animations (`450ms easeOutQuart`) with snapshot markers for closed market sessions and clickable cross-linking from bars and table rows.
-- **Auto-Refresh Countdown & On-Demand Live Sync:** 60-second automatic refresh countdown plus TTL-cached (`120s`) manual live sync.
 
 ### REST API Endpoints
 

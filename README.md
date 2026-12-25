@@ -1,195 +1,156 @@
 # Real-Time Financial Streaming Lakehouse Platform
 
-An end-to-end **Dual-Mode Real-Time Financial Lakehouse & Market Analytics Platform** that ingests, validates, aggregates, and visualizes live equity and cryptocurrency market data (`AAPL`, `MSFT`, `AMZN`, `GOOGL`, `NVDA`, `TSLA`, `META`, `BINANCE:BTCUSDT`).
+- **Live Production Dashboard:** [https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)
 
-[![CI Pipeline](https://img.shields.io/badge/CI-pytest-brightgreen.svg)](.github/workflows/ci.yml)
-[![Architecture](https://img.shields.io/badge/Architecture-Dual--Mode%20Lakehouse-017CEE.svg)](#architecture-dual-mode)
-[![Cloud Deploy](https://img.shields.io/badge/Cloud-Render%20%7C%20Neon%20%7C%20R2-46E3B7.svg)](render.yaml)
-[![Streaming](https://img.shields.io/badge/Streaming-PySpark%203.5-E25A1C.svg)](infrastructure/spark/streaming_job.py)
-[![Query Engine](https://img.shields.io/badge/Query%20Engine-Trino%20480-DD00A1.svg)](docker/trino/catalog/iceberg.properties)
-[![Orchestration](https://img.shields.io/badge/Orchestrator-Airflow%20%7C%20GH%20Actions-009688.svg)](interfaces/airflow/dags/dag_iceberg_lakehouse_maintenance.py)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg)](https://finnhub-financial-lakehouse.onrender.com/)
+[![CI Pipeline](https://img.shields.io/badge/CI-23%20pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
+[![Cloud Stack](https://img.shields.io/badge/Cloud-Render%20%7C%20Neon%20%7C%20R2-46E3B7)](render.yaml)
+[![Orchestration](https://img.shields.io/badge/Orchestration-GH%20Actions%20%7C%20Airflow-teal)](.github/workflows/cloud_pipeline.yml)
+[![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
+
+A **Dual-Mode** real-time financial data platform serving live US equities and cryptocurrency analytics on **Render** (`0 VND` serverless cloud production), backed by **GitHub Actions**, **Cloudflare R2**, and **Neon Serverless Postgres**, with an optional local Docker streaming lakehouse stack (`Kafka + PySpark + Apache Iceberg + Trino + Airflow`).
 
 ---
 
-## Architecture (Dual-Mode)
-
-The platform runs in **Dual-Mode** from a single Clean Architecture codebase:
-1. **Local Docker Mode (Enterprise Streaming Lakehouse):** Full containerized stack with Finnhub WebSocket ingestion, Apache Kafka (+ Dead Letter Queue), PySpark Structured Streaming, Apache Iceberg v2 on MinIO S3 (Hive Metastore), Trino, Apache Airflow, and Apache Superset.
-2. **Cloud 24/7 Serverless Mode (Zero-Cost Production):** Scheduled GitHub Actions runner ([`scripts/run_cloud_pipeline.py`](scripts/run_cloud_pipeline.py)) ingesting Finnhub REST quotes (with Binance crypto fallback), archiving Bronze JSON & Silver Parquet to **Cloudflare R2**, loading OHLCV/VWAP candles & anomalies into **Neon Serverless Postgres** (with 7-day rolling retention), and serving a lean **FastAPI + Chart.js** financial dashboard on **Render** (`< 150 MB RAM`).
+## 🏛️ Cloud Production Architecture
 
 ```mermaid
 flowchart LR
-    WS["Finnhub WebSocket<br/>(Real-Time Market Ticks)"]
-    REST["Finnhub REST API<br/>(+ Binance Crypto Fallback)"]
+    API["Finnhub API & Binance Fallback<br/>(US Equities + 24/7 Crypto)"]
 
-    subgraph LOCAL["Mode 1: Local Docker (Enterprise Lakehouse)"]
-        PROD["Idempotent Producer<br/>(Edge Validation)"] --> K["Kafka: stock_trades"]
-        PROD -.-> DLQ["Kafka DLQ:<br/>stock_trades_dlq"]
-        K --> SPK["PySpark Structured Streaming<br/>(1m OHLCV / VWAP + Anomalies)"]
-        SPK --> ICE["Apache Iceberg v2 on MinIO S3<br/>(Hive Metastore Catalog)"]
-        AF["Airflow 2.10<br/>(Compaction, Dim Sync, DQ, Health)"] -.-> ICE
-        ICE --> TRI["Trino 480<br/>(Federated SQL)"]
-        TRI --> SUP["Apache Superset<br/>(Live BI Dashboards)"]
+    subgraph CLOUD["Cloud 24/7 Serverless Production (Render — 0 VND)"]
+        GHA["GitHub Actions Cron<br/>(5-min cadence + DB watermarks)"]
+        R2["Cloudflare R2 (boto3 S3)<br/>Bronze JSON & Silver Parquet"]
+        NEON["Neon Serverless Postgres<br/>(OHLCV/VWAP, Alerts, dim_company<br/>+ 7-Day Detail Retention)"]
+        WEB["FastAPI + Chart.js Terminal<br/>(Render Free 512MB RAM)"]
+
+        GHA --> R2
+        GHA --> NEON
+        NEON --> WEB
+        WEB -. "On-Demand TTL Sync" .-> NEON
     end
 
-    subgraph CLOUD["Mode 2: Cloud 24/7 Serverless (0 VND)"]
-        GHA["GitHub Actions Cron<br/>(scripts/run_cloud_pipeline.py)"] --> R2["Cloudflare R2<br/>(Bronze JSON / Silver Parquet)"]
-        GHA --> NEON["Neon Serverless Postgres<br/>(OHLCV, Anomalies + 7d Retention)"]
-        NEON --> WEB["FastAPI + Chart.js<br/>(Render Web Service < 150 MB RAM)"]
-    end
-
-    WS --> PROD
-    REST --> GHA
+    API --> GHA
+    API -. "Live Refresh (120s TTL)" .-> WEB
 ```
 
-| Layer | Local Docker Mode | Cloud 24/7 Serverless Mode |
+---
+
+## ⚡ Tech Stack Matrix
+
+| Layer | Cloud Production (24/7 Live) | Local Docker Mode (Optional) |
 | :--- | :--- | :--- |
-| **Ingestion** | Finnhub WebSocket (`infrastructure/finnhub/`) | Finnhub REST `/quote` + Binance fallback (`scripts/run_cloud_pipeline.py`) |
-| **Message Broker & DLQ** | Apache Kafka 7.6.1 (`stock_trades` + `stock_trades_dlq`) | Direct batch orchestration via GitHub Actions concurrency group |
-| **Object Storage** | MinIO S3 (`s3a://warehouse/stock`) | **Cloudflare R2** (`boto3` S3 API, `$0` egress) |
-| **Processing & Lakehouse** | PySpark 3.5.1 Structured Streaming + **Apache Iceberg v2** (Hive Metastore) | Python / PyArrow Silver Parquet + domain anomaly engine |
-| **Warehouse & Query Engine** | **Trino 480** distributed SQL over Iceberg metadata | **Neon Serverless Postgres** (SSL, keepalive, 7-day rolling retention) |
-| **Orchestration** | Apache Airflow 2.10 (`interfaces/airflow/dags/`) | GitHub Actions 5-min offset cron ([`cloud_pipeline.yml`](.github/workflows/cloud_pipeline.yml)) |
-| **Serving & BI UI** | Apache Superset 4.0 + local FastAPI preview | **Render** Web Service ([`web/Dockerfile`](web/Dockerfile), FastAPI + Chart.js) |
+| **Ingestion** | Finnhub REST `/quote` & `/stock/profile2` + Binance crypto fallback (`scripts/run_cloud_pipeline.py`) | Finnhub WebSocket Producer (fault-tolerant parser + crypto fractional volume) |
+| **Messaging / Processing** | Serverless micro-batch Python / Pandas / PyArrow (5m OHLCV & VWAP + anomaly rules) | Apache Kafka 7.6.1 (+ DLQ `stock_trades_dlq`) & PySpark Structured Streaming 3.5.1 |
+| **Object Storage** | **Cloudflare R2** (`boto3` S3 API, Bronze JSON + Silver Snappy Parquet) | MinIO S3 + Apache Iceberg v2 (Hive Metastore) |
+| **Serving Warehouse** | **Neon Serverless Postgres** (SSL `require`, keepalive auto-recovery, composite indexes, 7-day retention) | Trino 480 federated SQL over Iceberg |
+| **Orchestration** | **GitHub Actions Cron** (every 5 min, jitter-proof DB watermark for daily dim sync & pruning) | Apache Airflow 2.10.0 (compaction, dim sync, DQ, health monitor) |
+| **Web & Visualization** | **FastAPI + Chart.js Terminal** deployed on **Render** (`web/Dockerfile`, `< 150 MB RAM`) | Apache Superset 4.0.0 (`localhost:8098`) |
 
 ---
 
-## Key Features
+## 💎 Core Engineering Highlights
 
-- **Quantitative Streaming Analytics ([`infrastructure/spark/aggregator.py`](infrastructure/spark/aggregator.py), [`domain/use_cases/detect_anomaly.py`](domain/use_cases/detect_anomaly.py)):**
-  - Processes continuous micro-batches with event-time watermarking and 1-minute tumbling windows to compute **OHLCV** candlesticks (`min_by`/`max_by` event timestamps) and continuous **VWAP** ($\sum(\text{Price} \times \text{Volume}) / \sum \text{Volume}$).
-  - Rule-based anomaly detection flags institutional block trades ($\ge 50,000$ shares) and rapid price dislocations into dedicated Gold anomaly tables.
-- **Resilient Ingestion & Zero-Loss Dead Letter Queue ([`domain/use_cases/validate_trade.py`](domain/use_cases/validate_trade.py), [`infrastructure/kafka/producer.py`](infrastructure/kafka/producer.py)):**
-  - Enforces financial invariants at the edge (`price > 0`, `volume > 0`, valid timestamp) and operates an idempotent Kafka producer (`acks=all`, `enable.idempotence=true`).
-  - Routes malformed JSON payloads and invariant violations to `stock_trades_dlq` alongside the original payload, failure reason, and ingestion timestamp—preventing streaming crashes without silent data drops.
-- **Open Lakehouse Storage & Federated SQL ([`infrastructure/iceberg/table_manager.py`](infrastructure/iceberg/table_manager.py), [`docker/trino/catalog/iceberg.properties`](docker/trino/catalog/iceberg.properties)):**
-  - Stores Silver cleaned ticks (`stock.raw_stream_data`), Gold 1m OHLCV/VWAP bars (`stock.aggregated_data`), Gold anomalies (`stock.market_anomalies`), and company dimensions (`stock.dim_company`) in **Apache Iceberg v2** with ACID transactions, snapshot isolation, and hidden partitioning (`day(trade_date)`, `symbol`).
-  - Decouples storage from compute for concurrent PySpark writes and sub-second **Trino** analytical queries.
-- **Autonomous Airflow Maintenance & Data Quality ([`interfaces/airflow/dags/`](interfaces/airflow/dags/)):**
-  - `dag_iceberg_lakehouse_maintenance.py`: Eliminates the small-files problem via Trino `OPTIMIZE` compaction, snapshot expiration, and orphan file eviction.
-  - `dag_finnhub_dimension_sync.py`: Syncs company profile and industry metadata from Finnhub REST into `stock.dim_company`.
-  - `dag_data_quality_reconciliation.py`: Asserts financial constraints ($High \ge Low$, $High \ge Open$, $High \ge Close$, non-negative volumes).
-  - `dag_pipeline_health_monitor.py`: Monitors connectivity across Kafka, Trino, Hive Metastore, and S3 storage.
-- **Zero-Cost 24/7 Cloud Pipeline & Hardened Web API ([`scripts/run_cloud_pipeline.py`](scripts/run_cloud_pipeline.py), [`web/server.py`](web/server.py)):**
-  - Runs every 5 minutes on an offset schedule (`2,304` calls/day across 8 symbols—under 3% of Finnhub's 60 calls/min free tier), archiving Bronze/Silver to Cloudflare R2 and applying 7-day rolling retention in Neon Postgres.
-  - Serves a lightweight FastAPI + Chart.js dashboard (`< 150 MB RAM` on Render Free Tier) with `Content-Security-Policy` headers, per-IP rate limiting (`API_RATE_LIMIT_PER_MIN`), TTL-cached on-demand `/api/refresh`, and Neon SSL connection auto-recovery.
-- **Clean Architecture & Automated CI Gate ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):**
-  - Separates framework-agnostic `domain/` entities and use cases from `application/`, `infrastructure/`, `interfaces/`, and `web/`.
-  - Runs `pytest -v` on every push and pull request to `main`, covering domain validation, anomaly rules, DLQ serialization, Finnhub parsers, cloud pipeline orchestration, FastAPI endpoints, and Spark streaming transformations.
+- **Quantitative Financial Analytics (OHLCV & VWAP):** Computes Open, High, Low, Close, Volume, and Volume-Weighted Average Price ($\text{VWAP} = \frac{\sum P \times V}{\sum V}$) alongside rule-based market alert detection (price swings, intraday volatility, and heavy volume activity).
+- **Resilient Serverless Pipeline:** DB-watermark scheduling in [`scripts/run_cloud_pipeline.py`](scripts/run_cloud_pipeline.py) prevents cron jitter from skipping daily dimension syncs or 7-day raw quote pruning, keeping Neon Postgres well under the 500 MB free limit.
+- **Fault-Tolerant Streaming Core:** Edge schema validation with per-item Dead Letter Queue (`stock_trades_dlq`) isolation, fractional crypto volume support, and idempotent upserts across both cloud and local modes.
+- **Hardened Render Web App:** Ultra-lean Docker image (`python:3.11-slim`, `< 150 MB RAM`), zero-DB liveness probe (`/api/health`) preserving Neon scale-to-zero, CSP security headers, per-IP rate limiting, and generic HTTP `500` error masking.
 
 ---
 
-## Web API Endpoints
+## 🌐 Live Web Dashboard & REST API
 
-| Endpoint | Method | Description |
+Live URL: **[https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)**
+
+### Key Dashboard Capabilities
+- **Animated Asset-Flow Switcher (`All Markets` | `US Equities` | `Crypto`):** Smooth sliding indicator with live KPI count-up animations and synchronized cross-filtering across all charts and tables.
+- **Interactive Charts (`Price & VWAP` | `High / Low Band`):** In-place Chart.js animations (`450ms easeOutQuart`) with snapshot markers for closed market sessions and clickable cross-linking from bars and table rows.
+- **Auto-Refresh Countdown & On-Demand Live Sync:** 60-second automatic refresh countdown plus TTL-cached (`120s`) manual live sync.
+
+### REST API Endpoints
+
+| Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
-| `/api/health` | `GET` | Zero-DB liveness probe for Render/UptimeRobot (preserves Neon auto-suspend) |
-| `/api/health/db` | `GET` | Readiness probe executing `SELECT 1` against Postgres (`200` / `503`) |
-| `/api/overview` | `GET` | Composite market KPIs, latest tracked asset summaries, and pipeline freshness |
-| `/api/candles` | `GET` | OHLCV & VWAP candlestick series by `symbol` and `limit` (`1..500`) |
-| `/api/anomalies` | `GET` | Detected block trades and price shocks filtered by `severity` (`HIGH`, `MEDIUM`, `INFO`) |
-| `/api/companies` | `GET` | Company dimension profiles and industry metadata |
-| `/api/refresh` | `POST` | Rate-limited, TTL-cached on-demand Finnhub quote refresh into Postgres |
+| `/` | `GET` | Live Financial Market Analytics Dashboard |
+| `/api/health` | `GET` | Zero-DB liveness probe for Render & UptimeRobot (preserves Neon auto-suspend) |
+| `/api/health/db` | `GET` | Database readiness probe executing `SELECT 1` (`200` / `503`) |
+| `/api/overview` | `GET` | Watchlist KPIs, latest quotes, and sync status |
+| `/api/candles` | `GET` | Chronological OHLCV & VWAP series (`?symbol=AAPL&limit=120`) |
+| `/api/anomalies` | `GET` | Market alerts feed with optional `?severity=HIGH\|MEDIUM\|INFO` filter |
+| `/api/companies` | `GET` | Asset profiles joined with latest prices and session returns |
+| `/api/refresh` | `POST` | TTL-cached (`120s`) on-demand live quote sync |
 
 ---
 
-## Repository Structure
+## 📸 Live Web Dashboard
+
+<!-- Add your live Render dashboard screenshots here -->
+
+---
+
+## 📂 Project Structure
 
 ```text
 .
-├── .github/workflows/
-│   ├── ci.yml                               # Push/PR CI quality gate (pytest -v)
-│   └── cloud_pipeline.yml                   # GitHub Actions 24/7 serverless cron pipeline
-├── application/services/                    # StreamingService, PipelineHealthService
-├── domain/
-│   ├── entities/                            # TradeEvent, StockCandle, AnomalyEvent, DeadLetterEvent
-│   └── use_cases/                           # IngestTrade, ValidateTrade, DetectAnomaly
+├── .github/workflows/       # CI quality gate (ci.yml) & 24/7 cloud cron (cloud_pipeline.yml)
+├── application/             # Streaming & health application services
+├── domain/                  # Core entities & use cases (TradeEvent, StockCandle, DetectAnomaly)
 ├── infrastructure/
-│   ├── database/postgres_store.py           # Neon Postgres Cloud Store (SSL, keepalive, auto-recovery)
-│   ├── finnhub/                             # WebSocket client & fault-tolerant message parser
-│   ├── kafka/                               # Idempotent KafkaTradeProducer (DLQ) & TopicAdmin
-│   ├── spark/                               # SessionFactory (S3A), Transformer, OHLCV/VWAP Aggregator
-│   ├── storage/s3_client.py                 # Shared boto3 S3 adapter (Cloudflare R2 / S3-compatible)
-│   └── iceberg/                             # TableManager & IcebergStreamWriter
-├── interfaces/airflow/dags/                 # Maintenance, Dim Sync, DQ Reconciliation, Health Monitor
-├── docker/                                  # Service Dockerfiles & configs (Airflow, Hive, Spark, Trino, Superset, Producer, Postgres)
+│   ├── database/            # Neon Postgres store (SSL, keepalive retry, retention prune)
+│   ├── storage/             # Shared boto3 S3 client (Cloudflare R2 / S3-compatible)
+│   ├── finnhub/             # WebSocket client & fault-tolerant parser
+│   ├── kafka/, spark/, iceberg/  # Local streaming lakehouse adapters
+├── interfaces/airflow/dags/ # Optional local Airflow maintenance & DQ DAGs
 ├── scripts/
-│   ├── bootstrap_kafka_topic.py             # Provision Kafka data & DLQ topics
-│   ├── bootstrap_iceberg.py                 # Provision Iceberg namespaces & Medallion tables
-│   ├── run_producer.py & run_spark_streaming.py
-│   ├── run_cloud_pipeline.py                # Serverless Cloud orchestrator (R2 + Neon Postgres)
-│   ├── check_pipeline_health.py             # Multi-service health heartbeat
-│   └── seed_demo_data.py                    # Historical OHLCV/VWAP & anomaly demo seeder
-├── shared/                                  # Env-driven settings & structured logging
-├── tests/
-│   ├── unit/                                # Domain, parser, DLQ, cloud pipeline & FastAPI tests
-│   └── integration/                         # Spark streaming transformation tests
-├── web/
-│   ├── Dockerfile & requirements-web.txt    # Slim Python 3.11 runtime (<150 MB RAM)
-│   ├── server.py                            # FastAPI REST server & security middleware
-│   ├── templates/index.html                 # Financial Terminal UI shell
-│   └── static/                              # Responsive stylesheet & Chart.js dashboard controller
-├── .env.example
-├── docker-compose.yaml                      # Local enterprise multi-container topology
-├── render.yaml                              # Render Blueprint for Cloud Web Service
-├── pytest.ini
-├── requirements.txt
-└── requirements-cloud.txt
+│   ├── run_cloud_pipeline.py     # Cloud serverless orchestrator (R2 + Neon Postgres)
+│   └── bootstrap_*.py            # Local Kafka / Iceberg bootstrap utilities
+├── web/                     # Lean Render Web Service (FastAPI + Chart.js + Dockerfile)
+├── tests/unit/              # Automated pytest unit suite (23 tests)
+├── render.yaml              # Render Blueprint configuration
+├── requirements-cloud.txt   # Lean GitHub Actions pipeline dependencies
+├── docker-compose.yaml      # Optional local Docker stack
+└── .env.example             # Environment variable template
 ```
 
 ---
 
-## Quick Start (Local Docker Mode)
+## 🚀 Deployment & Local Quickstart
 
-### 1. Prerequisites
-- Docker Engine & Docker Compose v2 (`v2.20+`)
-- Python 3.10+ (for local development and running `pytest`)
-- API Key: [Finnhub](https://finnhub.io/) (`FINNHUB_API_KEY`)
+### Cloud Production (Render + Neon + Cloudflare R2 + GitHub Actions)
+1. Configure GitHub Secrets: `FINNHUB_API_KEY`, `DATABASE_URL` (Neon `?sslmode=require`), and optionally `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (Cloudflare R2).
+2. Run **Actions → Cloud Financial Data Pipeline (`mode: full`)** to initialize tables and seed initial data.
+3. Deploy on **Render** via **New → Blueprint** using [`render.yaml`](render.yaml) (set `DATABASE_URL` and `FINNHUB_API_KEY`).
 
-### 2. Configure Root `.env`
+### Local Run (Optional)
 ```bash
-git clone https://github.com/Bui-Tien-Dat-2808/Fintech-Finance.git
-cd Fintech-Finance
-cp .env.example .env
-```
-Populate `FINNHUB_API_KEY` (and optional cloud credentials for R2/Neon) in `.env`. Never commit `.env` to Git.
-
-### 3. Start Containers & Bootstrap Lakehouse
-```bash
-docker compose up -d --build
-
-# Provision Kafka topics (stock_trades + stock_trades_dlq)
-docker compose run --rm stock-producer python3 scripts/bootstrap_kafka_topic.py
-
-# Provision Iceberg namespaces and Medallion tables
-docker compose exec spark-master python3 scripts/bootstrap_iceberg.py
-
-# (Optional) Seed historical demo candles and anomalies
-python scripts/seed_demo_data.py
+cp .env.example .env                    # Fill FINNHUB_API_KEY (and DATABASE_URL for cloud preview)
+uvicorn web.server:app --port 8000      # Run web dashboard locally
+docker compose up --build -d            # Or launch optional full local lakehouse stack
 ```
 
-| Service | Local URL | Purpose |
-| :--- | :--- | :--- |
-| **Trino Query Engine** | `http://localhost:8080` | Distributed SQL over Iceberg (`user: trino`) |
-| **Apache Superset** | `http://localhost:8098` | Real-time BI dashboards (`admin` / `admin`) |
-| **Apache Airflow UI** | `http://localhost:8088` | Compaction, dimension sync, DQ & health DAGs (`admin` / `admin`) |
-| **MinIO S3 Console** | `http://localhost:9001` | Inspect Iceberg warehouse buckets (`admin` / `admin12345`) |
-| **MinIO S3 API** | `http://localhost:9000` | S3-compatible object storage endpoint |
-| **Spark Master UI** | `http://localhost:8081` | PySpark Structured Streaming job monitoring |
-| **Kafka Broker** | `localhost:29092` | External PLAINTEXT event streaming broker |
-| **Local FastAPI Web UI** | `http://localhost:8000` | Run `uvicorn web.server:app --host 0.0.0.0 --port 8000` |
+---
 
-### 4. Run Automated Tests
+## 🧪 Automated Testing
+
 ```bash
 pytest -v
 ```
 
-### 5. Deploy 24/7 on Cloud (0 VND)
-1. **GitHub Actions Pipeline:** Add repository secrets `FINNHUB_API_KEY` and `DATABASE_URL` (plus optional `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` for Cloudflare R2) and trigger **Cloud Financial Data Pipeline** (`mode: full`).
-2. **Render Web Service:** Connect this repository via **New -> Blueprint** using [`render.yaml`](render.yaml) (builds [`web/Dockerfile`](web/Dockerfile), health check `/api/health`).
+```text
+tests/unit/test_anomaly_detection.py    (3 passed)  # Block trade & price shock detection
+tests/unit/test_cloud_pipeline.py       (6 passed)  # OHLCV/VWAP builder, anomaly rules, S3 adapter, dry-run
+tests/unit/test_dead_letter.py          (1 passed)  # DLQ event serialization
+tests/unit/test_finnhub_parser.py       (3 passed)  # Equity, fractional crypto volume, mixed malformed batches
+tests/unit/test_settings.py             (1 passed)  # Env settings loader
+tests/unit/test_stock_candle.py         (1 passed)  # Candle serialization
+tests/unit/test_validate_trade.py       (2 passed)  # Domain trade validation
+tests/unit/test_web_api.py              (6 passed)  # Health probes, API endpoints, error masking, UI security
+
+============================= 23 passed in ~1.1s ==============================
+```
 
 ---
 
-## License
+## 📜 License
 
-This project is distributed under the Apache 2.0 License.
+Distributed under the Apache 2.0 License.

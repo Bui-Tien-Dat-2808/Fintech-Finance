@@ -26,7 +26,10 @@ from infrastructure.database.postgres_store import NeonPostgresStore
 from infrastructure.storage.s3_client import CloudS3Client
 from shared.logging.logger import get_logger
 
-DEFAULT_CLOUD_SYMBOLS = "AAPL,MSFT,AMZN,GOOGL,NVDA,TSLA,META,BINANCE:BTCUSDT"
+DEFAULT_CLOUD_SYMBOLS = (
+    "AAPL,MSFT,AMZN,GOOGL,NVDA,TSLA,META,"
+    "BINANCE:BTCUSDT,BINANCE:ETHUSDT,BINANCE:SOLUSDT,BINANCE:BNBUSDT,BINANCE:XRPUSDT"
+)
 CRYPTO_STATIC_PROFILES: dict[str, dict[str, Any]] = {
     "BINANCE:BTCUSDT": {
         "company_name": "Bitcoin (BTC/USDT)",
@@ -45,6 +48,36 @@ CRYPTO_STATIC_PROFILES: dict[str, dict[str, Any]] = {
         "exchange": "BINANCE",
         "ipo_date": "2015-07-30",
         "market_capitalization": 380000.0,
+        "finnhub_industry": "Cryptocurrency",
+        "logo_url": "",
+    },
+    "BINANCE:SOLUSDT": {
+        "company_name": "Solana (SOL/USDT)",
+        "country": "GLOBAL",
+        "currency": "USDT",
+        "exchange": "BINANCE",
+        "ipo_date": "2020-03-16",
+        "market_capitalization": 85000.0,
+        "finnhub_industry": "Cryptocurrency",
+        "logo_url": "",
+    },
+    "BINANCE:BNBUSDT": {
+        "company_name": "BNB (BNB/USDT)",
+        "country": "GLOBAL",
+        "currency": "USDT",
+        "exchange": "BINANCE",
+        "ipo_date": "2017-07-25",
+        "market_capitalization": 95000.0,
+        "finnhub_industry": "Cryptocurrency",
+        "logo_url": "",
+    },
+    "BINANCE:XRPUSDT": {
+        "company_name": "XRP (XRP/USDT)",
+        "country": "GLOBAL",
+        "currency": "USDT",
+        "exchange": "BINANCE",
+        "ipo_date": "2012-06-02",
+        "market_capitalization": 130000.0,
         "finnhub_industry": "Cryptocurrency",
         "logo_url": "",
     },
@@ -388,11 +421,15 @@ def run_pipeline(mode: str = "auto", dry_run: bool = False) -> dict[str, Any]:
     should_prune = mode in {"full", "prune"}
 
     # In auto mode, use DB watermarks (jitter-proof against GitHub Actions cron drift)
+    missing_dim_symbols: list[str] = []
     if mode == "auto" and store is not None:
         now = datetime.now(tz=timezone.utc)
         last_dims = store.get_last_successful_run("dimensions")
         if last_dims is None or (now - last_dims) >= timedelta(hours=24):
             should_dims = True
+        else:
+            existing_dims = {c["symbol"] for c in store.get_companies()}
+            missing_dim_symbols = [s for s in symbols if s not in existing_dims]
 
         last_prune = store.get_last_successful_run("prune")
         if last_prune is None or (now - last_prune) >= timedelta(hours=24):
@@ -403,9 +440,10 @@ def run_pipeline(mode: str = "auto", dry_run: bool = False) -> dict[str, Any]:
     symbols_processed = 0
 
     try:
-        if should_dims:
+        if should_dims or missing_dim_symbols:
+            dim_targets = symbols if should_dims else missing_dim_symbols
             dims_count = sync_dimensions_batch(
-                symbols=symbols,
+                symbols=dim_targets,
                 api_key=api_key,
                 store=store,
                 rest_url=rest_url,

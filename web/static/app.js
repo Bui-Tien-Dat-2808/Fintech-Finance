@@ -28,6 +28,10 @@ const PALETTE = [
   "#14b8a6",
   "#fb923c",
   "#60a5fa",
+  "#e879f9",
+  "#84cc16",
+  "#2dd4bf",
+  "#facc15",
 ];
 
 const ALERT_TYPE_LABELS = {
@@ -58,9 +62,13 @@ function matchesFlow(symbol, flow = state.activeFlow) {
 function fmtPrice(val) {
   if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
   const num = Number(val);
-  return num >= 1000
-    ? `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : `$${num.toFixed(2)}`;
+  if (num >= 1000) {
+    return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  if (num > 0 && num < 10) {
+    return `$${num.toFixed(4)}`;
+  }
+  return `$${num.toFixed(2)}`;
 }
 
 function fmtPct(val) {

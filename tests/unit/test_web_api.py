@@ -179,10 +179,11 @@ def test_refresh_records_pipeline_run_and_masks_missing_key(monkeypatch) -> None
     monkeypatch.setenv("FINNHUB_API_KEY", "test-key")
     mock_store = _make_mock_store()
     monkeypatch.setattr(web_server, "get_store", lambda: mock_store)
+    monkeypatch.setattr(web_server, "sync_dimensions_batch", lambda **kwargs: len(kwargs["symbols"]))
     monkeypatch.setattr(
         web_server,
         "ingest_quotes_batch",
-        lambda **kwargs: {"symbols_fetched": 8, "candles_built": 8, "anomalies_detected": 1},
+        lambda **kwargs: {"symbols_fetched": 12, "candles_built": 12, "anomalies_detected": 1},
     )
 
     resp_ok = client.post("/api/refresh")

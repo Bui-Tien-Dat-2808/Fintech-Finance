@@ -7,6 +7,8 @@ import pytest
 
 from infrastructure.storage.s3_client import CloudS3Client
 from scripts.run_cloud_pipeline import (
+    CRYPTO_STATIC_PROFILES,
+    DEFAULT_CLOUD_SYMBOLS,
     build_candle_from_quote,
     detect_quote_anomalies,
     ingest_quotes_batch,
@@ -17,6 +19,21 @@ from scripts.run_cloud_pipeline import (
 def test_parse_symbols_handles_whitespace() -> None:
     symbols = parse_symbols(" AAPL, MSFT , ,BINANCE:BTCUSDT ")
     assert symbols == ["AAPL", "MSFT", "BINANCE:BTCUSDT"]
+
+
+def test_default_crypto_watchlist_and_profiles_complete() -> None:
+    defaults = parse_symbols(DEFAULT_CLOUD_SYMBOLS)
+    expected_crypto = {
+        "BINANCE:BTCUSDT",
+        "BINANCE:ETHUSDT",
+        "BINANCE:SOLUSDT",
+        "BINANCE:BNBUSDT",
+        "BINANCE:XRPUSDT",
+    }
+    assert expected_crypto.issubset(set(defaults))
+    for sym in expected_crypto:
+        assert sym in CRYPTO_STATIC_PROFILES
+        assert CRYPTO_STATIC_PROFILES[sym]["finnhub_industry"] == "Cryptocurrency"
 
 
 def test_build_candle_from_quote_computes_ohlcv_and_vwap() -> None:

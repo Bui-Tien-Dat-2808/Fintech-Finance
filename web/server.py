@@ -295,8 +295,10 @@ def api_refresh_live(request: Request) -> dict[str, Any]:
             store.ensure_schema()
             symbols = parse_symbols()
             companies = store.get_companies()
-            if not companies:
-                sync_dimensions_batch(symbols=symbols, api_key=api_key, store=store)
+            existing_symbols = {c["symbol"] for c in companies}
+            missing_symbols = [s for s in symbols if s not in existing_symbols]
+            if missing_symbols:
+                sync_dimensions_batch(symbols=missing_symbols, api_key=api_key, store=store)
             result = ingest_quotes_batch(symbols=symbols, api_key=api_key, store=store)
             finished_at = datetime.now(tz=timezone.utc)
             store.record_pipeline_run(

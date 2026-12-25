@@ -26,6 +26,10 @@ def seed_data(candles_per_symbol: int = 120) -> None:
         "AMZN": {"base_price": 186.80, "volatility": 0.40, "base_vol": 780},
         "GOOGL": {"base_price": 165.40, "volatility": 0.30, "base_vol": 540},
         "BINANCE:BTCUSDT": {"base_price": 84200.0, "volatility": 120.0, "base_vol": 25},
+        "BINANCE:ETHUSDT": {"base_price": 3250.0, "volatility": 18.0, "base_vol": 180},
+        "BINANCE:SOLUSDT": {"base_price": 185.5, "volatility": 1.6, "base_vol": 950},
+        "BINANCE:BNBUSDT": {"base_price": 640.0, "volatility": 3.5, "base_vol": 420},
+        "BINANCE:XRPUSDT": {"base_price": 2.15, "volatility": 0.03, "base_vol": 24000},
     }
 
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)

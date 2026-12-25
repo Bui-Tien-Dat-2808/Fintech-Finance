@@ -1,12 +1,15 @@
 # Real-Time Financial Streaming Lakehouse Platform
 
-[![CI Pipeline](https://img.shields.io/badge/CI-pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
+- **Live Production Dashboard:** [https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)
+
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg)](https://finnhub-financial-lakehouse.onrender.com/)
+[![CI Pipeline](https://img.shields.io/badge/CI-23%20pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
 [![Architecture](https://img.shields.io/badge/Architecture-Dual--Mode%20Lakehouse-blue)](https://iceberg.apache.org/)
 [![Cloud Deploy](https://img.shields.io/badge/Cloud-Render%20%7C%20Neon%20%7C%20R2-46E3B7)](render.yaml)
 [![Streaming](https://img.shields.io/badge/Streaming-PySpark%203.5-critical)](https://spark.apache.org/)
 [![Engine](https://img.shields.io/badge/Query%20Engine-Trino%20480-red)](https://trino.io/)
 [![Orchestration](https://img.shields.io/badge/Orchestration-Airflow%20%7C%20GH%20Actions-teal)](https://airflow.apache.org/)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
 
 An enterprise-grade, **Dual-Mode** real-time financial lakehouse platform running from a single codebase:
 1. **Mode 1 — Local Docker Lakehouse:** Full streaming stack with **Finnhub WebSocket**, **Apache Kafka (+ DLQ)**, **PySpark Structured Streaming**, **Apache Iceberg v2**, **MinIO S3**, **Trino**, **Apache Airflow**, and **Apache Superset**.
@@ -56,20 +59,17 @@ An enterprise-grade, **Dual-Mode** real-time financial lakehouse platform runnin
 
 ---
 
-## ⚡ Tech Stack & Component Matrix
+## ⚡ Tech Stack & Dual-Mode Component Matrix
 
-| Layer | Technology | Version | Purpose & Technical Scope |
-| :--- | :--- | :--- | :--- |
-| **Ingestion** | Python / WebSockets | 3.11 | Non-blocking tick ingestion from Finnhub API; domain schema validation |
-| **Message Broker** | Apache Kafka | 7.6.1 | Event streaming backbone; idempotent producer (`acks=all`), Snappy compression |
-| **DLQ Isolation** | Kafka Topic (`dlq`) | 7.6.1 | Dead Letter Queue capturing schema violations with failure stack traces |
-| **Stream Processing** | PySpark Structured Streaming | 3.5.1 | Event-time watermarking, 1-minute tumbling windows, OHLCV/VWAP computation |
-| **Lakehouse Format** | Apache Iceberg | v2 Spec | ACID transactions, hidden partitioning, schema evolution, snapshot isolation |
-| **Object Storage** | MinIO | Latest | S3-compatible cloud object storage (`s3a://warehouse/stock`) |
-| **Metastore** | Hive Metastore + PostgreSQL | 3.1.3 | Centralized ACID metadata catalog for Spark and Trino engines |
-| **Query Engine** | Trino | 480 | Distributed federated SQL engine over Iceberg metadata |
-| **Workflow Engine** | Apache Airflow | 2.10.0 | Table compaction (`OPTIMIZE`), snapshot pruning, dimension REST sync, DQ tests |
-| **Visualization** | Apache Superset | 4.0.0 | Real-time BI dashboards, trendlines, and institutional anomaly monitoring |
+| Layer | Local Docker Mode (Enterprise Lakehouse) | Cloud 24/7 Serverless Mode (Render — 0 VND) |
+| :--- | :--- | :--- |
+| **Ingestion** | Finnhub WebSocket Producer (Python 3.11, fault-tolerant parser + crypto fractional volumes) | Finnhub REST `/quote` & `/stock/profile2` + Binance crypto fallback (`scripts/run_cloud_pipeline.py`) |
+| **Message Broker & DLQ** | Apache Kafka 7.6.1 (`acks=all`, idempotent producer, `stock_trades_dlq`) | Direct serverless micro-batch ingestion with idempotent upserts |
+| **Processing** | PySpark Structured Streaming 3.5.1 (event-time watermarking, 1m OHLCV/VWAP) | Lightweight Python / Pandas / PyArrow (5m OHLCV/VWAP + anomaly rules) |
+| **Object Storage** | MinIO S3 (`s3a://warehouse/stock`) + Apache Iceberg v2 (Hive Metastore) | **Cloudflare R2** (`boto3` S3 API, Bronze JSON + Silver Snappy Parquet, 10 GB Free) |
+| **Warehouse & Serving** | Trino 480 federated SQL over Iceberg | **Neon Serverless Postgres** (SSL `require`, TCP keepalive auto-recovery, 7-day detail retention) |
+| **Orchestration** | Apache Airflow 2.10.0 (4 DAGs: compaction, dim sync, DQ, health monitor) | **GitHub Actions Cron** (every 5m, DB-watermark jitter protection + daily retention prune) |
+| **Web & BI Dashboard** | Apache Superset 4.0.0 (`localhost:8098`) | **FastAPI + Chart.js Terminal** on **Render** (`web/Dockerfile`, `< 150 MB RAM`) |
 
 ---
 
@@ -265,7 +265,32 @@ LIMIT 25;
 
 ---
 
-## 📈 Real-Time BI Dashboards & Analytical Results
+## 🌐 Cloud Web API & Live Dashboard (Render)
+
+Live URL: **[https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)**
+
+### Interactive Dashboard Features
+- **Animated Asset-Flow Switcher (`All Markets` | `US Equities` | `Crypto`):** Smooth sliding tab indicator with real-time KPI count-up animations and synchronized cross-filtering across all charts and tables.
+- **Price Action & VWAP / High-Low Band Switcher:** In-place Chart.js transitions (`450ms easeOutQuart`) with visible snapshot markers when markets are closed.
+- **Cross-Linked Analytics:** Click any asset row in the profiles/alerts table or any bar in **Session Performance** to immediately inspect that asset in the primary chart.
+- **Hardened FastAPI Backend:** CSP headers, per-IP sliding-window rate limiting, generic HTTP `500` masking, and Neon scale-to-zero auto-recovery.
+
+### REST API Endpoints
+
+| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/` | `GET` | Serves the live Financial Market Analytics Dashboard |
+| `/api/health` | `GET` | Zero-DB liveness probe for Render & UptimeRobot (preserves Neon auto-suspend) |
+| `/api/health/db` | `GET` | Database readiness probe executing `SELECT 1` (`200` / `503`) |
+| `/api/overview` | `GET` | KPIs, latest quotes across tracked assets, and latest sync metadata |
+| `/api/candles` | `GET` | Chronological OHLCV & VWAP series (`?symbol=AAPL&limit=120`) |
+| `/api/anomalies` | `GET` | Market alerts feed with optional `?severity=HIGH\|MEDIUM\|INFO` filter |
+| `/api/companies` | `GET` | Company/asset profiles joined with latest prices and session returns |
+| `/api/refresh` | `POST` | TTL-cached (`120s`) on-demand live quote sync into Postgres |
+
+---
+
+## 📈 Real-Time BI Dashboards & Analytical Results (Local Superset)
 
 The platform delivers production-grade analytical dashboards connected directly to the **Trino** distributed SQL engine (`trino://trino@trino:8080/iceberg/stock`), visualizing streaming metrics processed through the Medallion Lakehouse tiers in **Apache Superset**:
 
@@ -294,24 +319,23 @@ A live tabular micro-batch inspection view in Superset displaying raw execution 
 
 ## 🧪 Automated Testing
 
-Execute the test suite with `pytest`:
+Execute the full unit test suite (domain invariants, fault-tolerant parser, cloud S3/pipeline logic, and FastAPI endpoints) with `pytest`:
 
 ```bash
 pytest -v
 ```
 
 ```text
-tests/unit/test_anomaly_detection.py::test_detect_large_block_trade PASSED
-tests/unit/test_anomaly_detection.py::test_detect_extreme_price_movement PASSED
-tests/unit/test_anomaly_detection.py::test_normal_trade_has_no_anomaly PASSED
-tests/unit/test_dead_letter.py::test_dead_letter_serialization PASSED
-tests/unit/test_finnhub_parser.py::test_finnhub_message_parser_parses_trade_events PASSED
-tests/unit/test_settings.py::test_settings_from_env PASSED
-tests/unit/test_stock_candle.py::test_stock_candle_serialization PASSED
-tests/unit/test_validate_trade.py::test_validate_trade_accepts_valid_trade PASSED
-tests/unit/test_validate_trade.py::test_validate_trade_rejects_non_positive_price PASSED
+tests/unit/test_anomaly_detection.py    (3 passed)  # Block trade & price shock detection
+tests/unit/test_cloud_pipeline.py       (6 passed)  # OHLCV/VWAP builder, anomaly rules, S3 adapter, dry-run
+tests/unit/test_dead_letter.py          (1 passed)  # DLQ event serialization
+tests/unit/test_finnhub_parser.py       (3 passed)  # Equity, fractional crypto volume, mixed malformed batches
+tests/unit/test_settings.py             (1 passed)  # Env settings loader
+tests/unit/test_stock_candle.py         (1 passed)  # Candle serialization
+tests/unit/test_validate_trade.py       (2 passed)  # Domain trade validation
+tests/unit/test_web_api.py              (6 passed)  # Health probes, API endpoints, error masking, UI security
 
-============================== 9 passed in 0.11s ==============================
+============================= 23 passed in ~1.1s ==============================
 ```
 
 ---

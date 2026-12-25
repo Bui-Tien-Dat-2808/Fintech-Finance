@@ -3,7 +3,7 @@
 **Live Production Dashboard:** [https://finnhub-financial-lakehouse.onrender.com/](https://finnhub-financial-lakehouse.onrender.com/)
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg)](https://finnhub-financial-lakehouse.onrender.com/)
-[![CI Pipeline](https://img.shields.io/badge/CI-23%20pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
+[![CI Pipeline](https://img.shields.io/badge/CI-24%20pytest%20passing-brightgreen)](https://github.com/Bui-Tien-Dat-2808/Fintech-Finance/actions)
 [![Cloud Stack](https://img.shields.io/badge/Cloud-Render%20%7C%20Neon%20%7C%20R2-46E3B7)](render.yaml)
 [![Orchestration](https://img.shields.io/badge/Orchestration-GH%20Actions%20%7C%20Airflow-teal)](.github/workflows/cloud_pipeline.yml)
 [![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
@@ -75,7 +75,33 @@ flowchart LR
 
 ## 📸 Live Web Dashboard
 
-<!-- Add your live Render dashboard screenshots here -->
+### 1. All Markets — Multi-Asset Relative Performance (`All` Filter)
+Compare intraday relative returns across all 12 tracked equities and cryptocurrencies on one synchronized view.
+
+<p align="center">
+  <img src="images/dashboard-all-markets.png" alt="All Markets Multi-Asset Dashboard" width="900">
+</p>
+
+### 2. Crypto 24/7 Liquidity (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `XRPUSDT`)
+Dedicated digital asset capital-flow view with real-time KPI recalculation and multi-coin performance comparison.
+
+<p align="center">
+  <img src="images/dashboard-crypto.png" alt="Crypto 24/7 Dashboard" width="900">
+</p>
+
+### 3. Single-Asset Price Action & VWAP Focus (`BTCUSDT`)
+Clicking any individual symbol pill switches the primary chart to its dedicated Close Price vs. VWAP (or High/Low Band) view while keeping lower analytics panels intact.
+
+<p align="center">
+  <img src="images/dashboard-single-asset.png" alt="Single Asset Price and VWAP Chart" width="900">
+</p>
+
+### 4. Session Performance, Market Valuation Share & Alerts Feed
+Cross-linked bar and donut charts paired with live market alerts and asset profiles.
+
+<p align="center">
+  <img src="images/dashboard-analytics.png" alt="Session Performance, Valuation Share, Alerts and Profiles" width="900">
+</p>
 
 ---
 
@@ -129,15 +155,15 @@ pytest -v
 
 ```text
 tests/unit/test_anomaly_detection.py    (3 passed)  # Block trade & price shock detection
-tests/unit/test_cloud_pipeline.py       (6 passed)  # OHLCV/VWAP builder, anomaly rules, S3 adapter, dry-run
+tests/unit/test_cloud_pipeline.py       (7 passed)  # OHLCV/VWAP builder, 5-crypto watchlist, anomaly rules, S3 adapter
 tests/unit/test_dead_letter.py          (1 passed)  # DLQ event serialization
 tests/unit/test_finnhub_parser.py       (3 passed)  # Equity, fractional crypto volume, mixed malformed batches
 tests/unit/test_settings.py             (1 passed)  # Env settings loader
 tests/unit/test_stock_candle.py         (1 passed)  # Candle serialization
 tests/unit/test_validate_trade.py       (2 passed)  # Domain trade validation
-tests/unit/test_web_api.py              (6 passed)  # Health probes, API endpoints, error masking, UI security
+tests/unit/test_web_api.py              (6 passed)  # Health probes, multi-asset & single-asset API, error masking, UI security
 
-============================= 23 passed in ~1.1s ==============================
+============================= 24 passed in ~1.2s ==============================
 ```
 
 ---
